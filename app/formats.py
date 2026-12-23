@@ -14,6 +14,29 @@ SONG, ALBUM, ARTIST = "sw-t-", "sw-al-", "sw-ar-"
 PREFIX = "sw-"
 CREATED = "2000-01-01T00:00:00Z"  # demanded by the API, unknown for songs that are not in the library
 
+# Navidrome always sends these OpenSubsonic fields in JSON, even without a value, and some apps insist on them.
+SONG_FIELDS = {
+    "bpm": 0, "comment": "", "sortName": "", "mediaType": "song", "musicBrainzId": "", "isrc": [], "genres": [], "replayGain": {},
+    "channelCount": 0, "samplingRate": 0, "bitDepth": 0, "moods": [], "artists": [], "displayArtist": "", "albumArtists": [],
+    "displayAlbumArtist": "", "contributors": [], "displayComposer": "", "explicitStatus": "", "groupings": [], "works": [],
+    "movements": [],
+}
+ALBUM_FIELDS = {
+    "userRating": 0, "genres": [], "musicBrainzId": "", "isCompilation": False, "sortName": "", "discTitles": [],
+    "originalReleaseDate": {}, "releaseDate": {}, "releaseTypes": [], "recordLabels": [], "moods": [], "artists": [],
+    "displayArtist": "", "explicitStatus": "", "version": "",
+}
+ARTIST_FIELDS = {"musicBrainzId": "", "sortName": "", "roles": []}
+OPTIONAL = {*SONG_FIELDS, *ALBUM_FIELDS, *ARTIST_FIELDS}  # left out of XML when empty, like Navidrome does
+
+
+def created(date: str) -> str:
+    return date + "T00:00:00Z" if len(date) == 10 and year(date) else CREATED
+
+
+def genres(name: str) -> list:
+    return [{"name": name}] if name else []
+
 
 def year(date: str) -> int:
     return int(date[:4]) if date[:4].isdigit() else 0
@@ -34,27 +57,32 @@ def song(track: dict, kind: str) -> dict:
         "size": track["duration"] * rate * 125, "suffix": kind, "contentType": FORMATS[kind],
         "albumId": album_id, "artistId": ARTIST + track["artist_id"], "type": "music", "mediaType": "song",
         "displayArtist": " • ".join(track["artists"]), "displayAlbumArtist": track.get("album_artist"),
-        "explicitStatus": "explicit" if track["explicit"] else "",
+        "explicitStatus": "explicit" if track["explicit"] else "", "created": created(track["date"]),
+        "path": "/".join(part.replace("/", "_") for part in (track["artist"], track["album"], f"{track['title']}.{kind}")),
     })
-    entry["isVideo"] = False
-    entry["artists"] = [{"id": ARTIST + track["artist_id"], "name": track["artist"]}]
-    return entry
+    artists = [{"id": ARTIST + track["artist_id"], "name": track["artist"]}]
+    entry.update(isVideo=False, artists=artists, genres=genres(track.get("genre")), sortName=track["title"].lower(),
+                 isrc=[track["isrc"]] if track["isrc"] else [],
+                 albumArtists=artists if track.get("album_artist") == track["artist"] else [])
+    return {**SONG_FIELDS, **entry}
 
 
 def album(item: dict) -> dict:
     entry = compact({
         "id": ALBUM + item["id"], "name": item["title"], "artist": item["artist"], "coverArt": ALBUM + item["id"],
         "artistId": ARTIST + item["artist_id"] if item["artist_id"] else "", "year": year(item["date"]),
-        "genre": item["genre"], "created": item["date"] + "T00:00:00Z" if len(item["date"]) == 10 and year(item["date"]) else CREATED,
+        "genre": item["genre"], "created": created(item["date"]),
         "displayArtist": item["artist"], "explicitStatus": "explicit" if item["explicit"] else "",
     })
-    entry.update(songCount=item["tracks"], duration=item["duration"])
+    entry.update(songCount=item["tracks"], duration=item["duration"], genres=genres(item["genre"]), sortName=item["title"].lower())
+    if created(item["date"]) != CREATED:
+        entry["releaseDate"] = dict(zip(("year", "month", "day"), map(int, item["date"].split("-"))))
     if item["artist_id"]:
         entry["artists"] = [{"id": ARTIST + item["artist_id"], "name": item["artist"]}]
     kind = {"single": "Single", "ep": "EP", "album": "Album"}.get(item["type"])
     if kind:
         entry["releaseTypes"] = [kind]
-    return entry
+    return {**ALBUM_FIELDS, **entry}
 
 
 def album_child(item: dict) -> dict:
@@ -63,12 +91,14 @@ def album_child(item: dict) -> dict:
         "id": ALBUM + item["id"], "parent": ARTIST + item["artist_id"] if item["artist_id"] else "", "isDir": True,
         "title": item["title"], "name": item["title"], "album": item["title"], "artist": item["artist"],
         "year": year(item["date"]), "coverArt": ALBUM + item["id"], "duration": item["duration"], "songCount": item["tracks"],
+        "mediaType": "album", "sortName": item["title"].lower(), "displayArtist": item["artist"],
     })
-    return entry
+    return {**SONG_FIELDS, **entry}
 
 
 def artist(item: dict) -> dict:
-    return {"id": ARTIST + item["id"], "name": item["name"], "coverArt": ARTIST + item["id"], "albumCount": item["albums"]}
+    return {**ARTIST_FIELDS, "id": ARTIST + item["id"], "name": item["name"], "coverArt": ARTIST + item["id"],
+            "albumCount": item["albums"], "sortName": item["name"].lower(), "roles": ["albumartist", "artist"]}
 
 
 # --- XML ----------------------------------------------------------------------
@@ -79,6 +109,8 @@ def element(name: str, value) -> str:
         return f"<{name}>{escape(_text(value))}</{name}>"
     attributes, children = "", ""
     for key, item in value.items():
+        if key in OPTIONAL and not item:
+            continue
         if isinstance(item, list):
             children += "".join(element(key, part) for part in item)
         elif isinstance(item, dict):

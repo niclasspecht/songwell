@@ -121,6 +121,7 @@ def wait(what: str, check, seconds: float = 60):
 
 # --- Client -----------------------------------------------------------------------
 
+APP_KEY = "nds_" + "e2eTestKey" + "0" * 12  # only valid in this test
 LOGIN = {"u": "admin", "p": "test-password", "v": "1.16.1", "c": "e2e"}
 
 
@@ -208,7 +209,17 @@ def setup():
     well("soulseek", {"username": "listener", "password": "secret", "share": False}, cookie)
     wait("Soulseek login", lambda: well("status", cookie=cookie)[0]["soulseek"]["connected"])
     wait("shared files", lambda: json.loads(http_get(f"http://127.0.0.1:{SHARER}/api/v0/application")[0])["shares"]["files"] >= 5)
+    http_get(f"http://127.0.0.1:{ND}/api/player", json.dumps({"name": "phone", "apiKey": APP_KEY}).encode(),
+             {**json_type, "X-ND-Authorization": "Bearer " + admin["token"]})
     return network, cookie
+
+
+def with_key(endpoint, **query):
+    """Ask like an app that was set up with an API key instead of a password."""
+    query = urllib.parse.urlencode({"apiKey": APP_KEY, "v": "1.16.1", "c": "e2e", "f": "json", **query})
+    reply = json.loads(http_get(f"http://127.0.0.1:{SW}/rest/{endpoint}?{query}")[0])["subsonic-response"]
+    assert reply["status"] == "ok", reply
+    return reply
 
 
 def play(cookie):
@@ -221,6 +232,13 @@ def play(cookie):
     assert 'id="sw-t-701"' in raw and raw.startswith("<?xml")
     album = rest("getAlbum", id="sw-al-70")["album"]
     assert len(album["song"]) == 4 and album["song"][0]["track"] == 1
+
+    step("an app with an API key can search and open an album")
+    assert with_key("search3", query="first tone")["searchResult3"]["song"][0]["id"] == "sw-t-701"
+    assert len(with_key("getAlbum", id="sw-al-70")["album"]["song"]) == 4
+    assert with_key("getSong", id="sw-t-701")["song"]["albumId"] == "sw-al-70"
+    with_key("getAlbumInfo2", id="sw-al-70")
+    assert with_key("getArtist", id="sw-ar-7")["artist"]["album"]
 
     step("wrong passwords get nothing")
     for query in ({"p": "wrong"}, {"u": "nobody"}):
@@ -252,6 +270,14 @@ def play(cookie):
     assert headers["Content-Type"] == "audio/flac" and abs(duration(again) - SECONDS) < 1
     ids = [entry["id"] for entry in rest("search3", query="first tone")["searchResult3"]["song"]]
     assert song["id"] in ids and "sw-t-701" not in ids, "a song must not be listed twice"
+
+    step("catalog entries have every field that Navidrome sends, with the same type")
+    real = rest("getAlbum", ND, id=song["albumId"])["album"]
+    for ours, theirs in ((album, real), (album["song"][0], real["song"][0]),
+                         (found["artist"][0], rest("search3", ND, query=ARTIST["name"])["searchResult3"]["artist"][0])):
+        different = {key: value for key, value in theirs.items() if key not in ("playCount", "played")
+                     and type(ours.get(key)) is not type(value)}
+        assert not different, different
 
     step("the unfinished album shows its missing songs")
     songs = rest("getAlbum", id=song["albumId"])["album"]["song"]

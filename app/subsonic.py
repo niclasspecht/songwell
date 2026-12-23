@@ -61,6 +61,11 @@ class Request:
         value = self.get(key)
         return int(value) if re.fullmatch(r"\d{1,9}", value) else default
 
+    def summary(self) -> str:
+        """For the log: who asks for what, without login data."""
+        entry = next((value for key, value in self.pairs if key in ID_KEYS), "")
+        return " ".join(re.sub(r"[^\w.-]", "_", part)[:40] for part in (self.get("c") or "app", self.endpoint, entry) if part)
+
     @property
     def login(self) -> list:
         return [(key, value) for key, value in self.pairs if key in LOGIN_KEYS]
@@ -86,19 +91,23 @@ class Subsonic:
             if request.foreign:
                 self._translate(request)
             if request.foreign:
+                if request.endpoint != "getCoverArt":
+                    log.info("%s", request.summary())
                 self._user(request)  # Navidrome never sees these requests, so check the login here
                 action = getattr(self, "_do_" + request.endpoint, None)
                 if action:
                     action(request)
                 else:
-                    self._fail(request, 70, "not available for songs outside of the library")
+                    raise Rejected("not available for songs outside of the library")
             elif request.endpoint in ("search2", "search3", "getAlbum", "getArtist") and self.settings["online_search"]:
                 self._extended(request)
             else:
                 self.forward(request)
         except LoginFailed as exc:
+            log.info("%s: %s", request.summary(), exc)
             self._fail(request, exc.code, str(exc))
         except Rejected as exc:
+            log.info("%s: %s", request.summary(), exc)
             self._fail(request, 70, str(exc))
         except Unavailable as exc:
             log.warning("%s: %s", request.endpoint, exc)
