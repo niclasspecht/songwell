@@ -45,7 +45,7 @@ processes: list = []
 
 def catalog_track(number: int) -> dict:
     return {"id": number, "title": TITLES[number], "title_short": TITLES[number].split(" (")[0], "duration": SECONDS,
-            "track_position": number - 700, "disk_number": 1, "isrc": f"TEST{number}", "artist": ARTIST, "album": ALBUM,
+            "rank": 800_000 if number == 701 else 1000, "track_position": number - 700, "disk_number": 1, "isrc": f"TEST{number}", "artist": ARTIST, "album": ALBUM,
             "release_date": "2020-02-02", "contributors": [ARTIST]}
 
 

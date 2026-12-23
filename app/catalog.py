@@ -5,11 +5,14 @@ Only search words and catalog numbers are sent. No account or key is needed, and
 from __future__ import annotations
 
 import json
+import math
 import re
+import time
 import urllib.error
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
+import matching
 from common import CATALOG_URL, Cache, Rejected, Unavailable, fetch, fold
 
 cache = Cache(3600)
@@ -21,10 +24,14 @@ def get(path: str, **query):
     known = cache.get(url)
     if known is not None:
         return known
-    try:
-        data = json.loads(fetch(url, timeout=6)[0])
-    except (OSError, ValueError) as exc:
-        raise Unavailable(f"catalog: {exc}") from exc
+    for pause in (0.7, 1.5, 3, 0):
+        try:
+            data = json.loads(fetch(url, timeout=6)[0])
+        except (OSError, ValueError) as exc:
+            raise Unavailable(f"catalog: {exc}") from exc
+        if not (pause and isinstance(data, dict) and (data.get("error") or {}).get("code") == 4):
+            break
+        time.sleep(pause)  # more than 50 requests in five seconds
     if isinstance(data, dict) and data.get("error"):
         error = data["error"]
         if error.get("code") == 800:
@@ -68,16 +75,71 @@ def _artist(raw: dict) -> dict:
 
 
 def search(query: str, artists: int, albums: int, songs: int) -> dict:
-    """Search all three kinds at once; a count of 0 skips one."""
-    def one(kind, count, convert):
-        if count <= 0:
-            return []
-        data = get(kind, q=query, limit=min(count, 50)).get("data", [])
-        return [convert(item) for item in data][:count]
+    """Search all three kinds at once; a count of 0 skips one.
 
-    jobs = [pool.submit(one, "search/artist", artists, _artist), pool.submit(one, "search/album", albums, _album),
-            pool.submit(one, "search", songs, _track)]
-    return dict(zip(("artists", "albums", "songs"), (job.result() for job in jobs)))
+    The order of the catalog depends on the country and often has unknown covers on top, so the results are sorted here.
+    """
+    texts = [query, matching.without_small_words(query)]
+    if len(query.split()) > 1:
+        texts.append('track:"' + query.replace('"', " ") + '"')  # songs with exactly this title
+    kinds = [("search/artist", query)] * (artists > 0) + [("search/album", query)] * (albums > 0)
+    kinds += [("search", text) for text in dict.fromkeys(texts) if text] if songs > 0 else []
+    jobs = {(kind, text): pool.submit(get, kind, q=text, limit=50) for kind, text in kinds}
+
+    def results(kind):
+        found: dict = {}
+        for (name, _), job in jobs.items():
+            if name == kind:
+                for item in job.result().get("data", []):
+                    found.setdefault(item["id"], item)
+        return list(found.values())
+
+    def ordered(items, points):
+        """Best first. The catalog knows more than the plain numbers tell, so its first places count a little."""
+        ranked = sorted(enumerate(items), key=lambda entry: -points(entry[1]) - 0.6 / (entry[0] + 1))
+        return [item for _, item in ranked]
+
+    def song_points(item):
+        return matching.relevance(query, item["title"], item["artist"]["name"], item["album"]["title"], (item.get("rank") or 0) / 1e6)
+
+    raw_songs = ordered(results("search"), song_points)
+    # An album is as popular as its best known song in these results.
+    known: dict = {}
+    for item in raw_songs:
+        known[item["album"]["id"]] = max(known.get(item["album"]["id"], 0), (item.get("rank") or 0) / 1e6)
+    raw_albums = ordered(results("search/album"), lambda item: matching.relevance(
+        query, item["title"], item["artist"]["name"], "", known.get(item["id"], 0)))
+    raw_artists = ordered([item for item in results("search/artist") if matching.related(query, item["name"])],
+                          lambda item: matching.relevance(query, item["name"], "", "", min(1, math.log10((item.get("nb_fan") or 0) + 1) / 7)))
+    if raw_songs and song_points(raw_songs[0]) > 6:  # a well-known song that fits: show its album and artist as well
+        best = raw_songs[0]
+        raw_albums = _first(raw_albums, "album", best["album"]["id"]) if albums > 0 else []
+        raw_artists = _first(raw_artists, "artist", best["artist"]["id"]) if artists > 0 else []
+    return {"artists": [_artist(item) for item in raw_artists[:max(artists, 0)]],
+            "albums": [_album(item) for item in raw_albums[:max(albums, 0)]],
+            "songs": _unique([_track(item) for item in raw_songs])[:max(songs, 0)]}
+
+
+def _first(items: list, kind: str, item_id: int) -> list:
+    """Move an entry to the top, or add it there."""
+    entry = next((item for item in items if item["id"] == item_id), None)
+    try:
+        entry = entry or get(f"{kind}/{item_id}")
+    except (Rejected, Unavailable):
+        return items
+    return [entry, *(item for item in items if item["id"] != item_id)]
+
+
+def _unique(songs: list) -> list:
+    """The same recording is often listed on several compilations. Keep the first, which is the best known one."""
+    kept: list = []
+    lengths: dict = {}
+    for song in songs:
+        same = lengths.setdefault((fold(song["title"]), fold(song["artist"])), [])
+        if not any(abs(song["duration"] - length) <= 3 for length in same):
+            same.append(song["duration"])
+            kept.append(song)
+    return kept
 
 
 def track(track_id: str) -> dict:

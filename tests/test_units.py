@@ -89,6 +89,35 @@ class Matching(unittest.TestCase):
         self.assertEqual(matching.queries(track("Don't Stop", "And", ""))[0], "and don t stop")
 
 
+class SearchOrder(unittest.TestCase):
+    @staticmethod
+    def order(query, *songs):
+        return sorted(songs, key=lambda song: -matching.relevance(query, song[0], song[1], "", song[2]))
+
+    def test_well_known_first(self):
+        known = ("Moonlight on the River", "Mac DeMarco", 0.71)
+        others = [("Moonlight On The River", "Jimmy Dorsey", 0.02), ("Moonlight on the River (Ending, Slowed)", "diorelic", 0.95),
+                  ("Joy", "Katie Melua", 0.99), ("Moonlight On River", "Somebody", 0.1)]
+        for query in ("moonlight on the river", "moonlight on river", "Moonlight in the river", "moonlight riv", "moonligt river",
+                      "mac de marco moonlight"):
+            self.assertEqual(self.order(query, *others, known)[0], known, query)
+
+    def test_asked_version(self):
+        plain, live = ("Creep", "Radiohead", 0.9), ("Creep (Live)", "Radiohead", 0.4)
+        self.assertEqual(self.order("creep", live, plain)[0], plain)
+        self.assertEqual(self.order("creep live", plain, live)[0], live)
+        remaster = ("Yesterday (Remastered 2015)", "The Beatles", 0.8)
+        self.assertEqual(self.order("yesterday", ("Yesterday", "Nobody", 0.7), remaster)[0], remaster)
+
+    def test_words(self):
+        self.assertEqual(matching.without_small_words("Moonlight on River"), "moonlight river")
+        self.assertEqual(matching.without_small_words("Hello World"), "")
+        self.assertTrue(matching.related("beyonse", "Beyoncé"))
+        self.assertFalse(matching.related("moonlight on the river", "Falling In Reverse"))
+        for odd in ("???", "", "a"):
+            matching.relevance(odd, "???", "", "", 0.5)
+
+
 class Recordings(unittest.TestCase):
     """Pages of YouTube and SoundCloud."""
 

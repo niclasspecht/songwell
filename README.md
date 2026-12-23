@@ -62,6 +62,7 @@ sudo ./install.sh
 ## Features
 
 - **Search everything in your app:** results from the catalog appear next to your own music, with covers, albums and whole discographies.
+- **The song you mean comes first:** results are sorted by how well they fit and how well known they are, not by who has the same title.
 - **Press play:** a new song starts while it is still downloading, and stays in your library.
 - **Works like a library:** star a song or an album, or add it to a playlist, and Songwell gets it first. Albums that you have only partly show their missing songs.
 - **Two ways to every song:** Soulseek for quality, YouTube for speed and for everything that nobody shares. [You choose](#where-new-songs-come-from) which one goes first.
@@ -124,6 +125,8 @@ Songwell speaks the [Subsonic API](https://opensubsonic.netlify.app), so any app
 To save mobile data, set a lower bit rate for cellular connections in the app. The server then sends, for example, 128 kbit/s Opus instead of FLAC.
 
 The first play of a new song usually takes a few seconds, because a source has to be found. If an app gives up too early, play the song again: the download goes on in the background.
+
+Fading from one song into the next (crossfade) is done by the app, not by the server, so look for it in the app's settings. [Narjo](https://apps.apple.com/us/app/narjo/id6748359006) for iPhone, for example, has it.
 
 ## Web interface
 

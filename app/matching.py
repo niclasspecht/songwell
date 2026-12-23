@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 
 from common import fold
 
@@ -87,6 +88,58 @@ def score(track: dict, item: dict, response: dict, quality: str = "lossless"):
         points += 30
     points -= min(30, (response.get("queueLength") or 0) * 2)
     points += min(20, (response.get("uploadSpeed") or 0) / 250_000)
+    return points
+
+
+# --- Order of search results ---
+
+SMALL_WORDS = {"a", "an", "the", "of", "on", "in", "at", "to", "by", "and", "der", "die", "das", "ein", "eine", "und", "im", "am",
+               "von", "la", "le", "les", "el", "los", "de", "du"}
+
+
+def without_small_words(query: str) -> str:
+    """'moonlight on river' finds nothing useful, but 'moonlight river' finds 'Moonlight on the River'."""
+    typed = fold(query).split()
+    kept = [word for word in typed if word not in SMALL_WORDS]
+    return " ".join(kept) if 1 < len(kept) < len(typed) else ""
+
+
+REMASTER = re.compile(r"[(\[-][^)\]-]*\bremaster(?:ed)?\b[^)\]]*[)\]]?", re.I)
+
+
+def related(query: str, name: str) -> bool:
+    """False for names that have nothing to do with the search, not even with a typing mistake."""
+    typed, found = fold(query), fold(name)
+    return any(word in found for word in set(typed.split()) - SMALL_WORDS) or SequenceMatcher(None, typed, found).ratio() > 0.5
+
+
+def relevance(query: str, name: str, more: str = "", weak: str = "", popularity: float = 0) -> float:
+    """How well a search result fits: all typed words first, then the closest name, then what most people listen to.
+
+    `more` is the artist and counts like the name, `weak` is the album and counts half. `popularity` goes from 0 to 1.
+    """
+    typed, title = fold(query).split(), fold(name).split()
+    strong, extra = set(title) | set(fold(more).split()), set(fold(weak).split())
+    if not typed:
+        return popularity
+    covered = 0.0
+    for index, word in enumerate(typed):
+        pairs = {a + b for a, b in zip(typed[max(0, index - 1):index + 2], typed[index:index + 2])}  # 'de marco' = 'DeMarco'
+        weight = 0.25 if word in SMALL_WORDS else 1
+        if word in strong or pairs & strong:
+            covered += weight
+        elif index == len(typed) - 1 and any(name_word.startswith(word) for name_word in strong):
+            covered += weight * 0.9  # still being typed
+        elif len(word) > 4 and any(SequenceMatcher(None, word, name_word).ratio() > 0.85 for name_word in strong):
+            covered += weight * 0.95  # a typing mistake, or 'believin' for 'believing'
+        elif word in extra:
+            covered += weight / 2
+    total = sum(0.25 if word in SMALL_WORDS else 1 for word in typed)
+    plain = fold(REMASTER.sub(" ", plain_title(name))).split()
+    unasked = [word for word in plain if word not in typed and word not in SMALL_WORDS and not word.startswith(typed[-1])]
+    points = 5 * covered / total + 3 * popularity - min(1.0, 0.2 * len(unasked))
+    if set(unasked) & (OTHER_VERSIONS | {"reverb", "ending", "piano", "lullaby", "originally"}):
+        points -= 1.5
     return points
 
 
