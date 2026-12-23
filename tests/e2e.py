@@ -275,7 +275,7 @@ def play(cookie):
     real = rest("getAlbum", ND, id=song["albumId"])["album"]
     for ours, theirs in ((album, real), (album["song"][0], real["song"][0]),
                          (found["artist"][0], rest("search3", ND, query=ARTIST["name"])["searchResult3"]["artist"][0])):
-        different = {key: value for key, value in theirs.items() if key not in ("playCount", "played")
+        different = {key: value for key, value in theirs.items() if key not in ("playCount", "played", "artistImageUrl")  # all optional
                      and type(ours.get(key)) is not type(value)}
         assert not different, different
 
