@@ -215,7 +215,9 @@ install_packages() {
         quiet apt-get -o Acquire::Retries=3 update
         quiet apt-get install -y --no-install-recommends -o Acquire::Retries=3 ca-certificates curl tar python3 ffmpeg iproute2 util-linux ;;
       dnf)
-        quiet dnf install -y ca-certificates curl tar python3 iproute util-linux
+        # Red Hat and its relatives come with curl-minimal, which conflicts with curl.
+        if ! has curl; then quiet dnf install -y curl; fi
+        quiet dnf install -y ca-certificates tar python3 iproute util-linux
         if ! has ffmpeg; then
           # Red Hat and its relatives keep ffmpeg in EPEL, Fedora has it in its own repositories.
           if ! dnf install -y ffmpeg-free >>"$LOG" 2>&1; then
@@ -606,7 +608,7 @@ $tls
 }
 CADDY
   chmod 644 "$APP_DIR/Caddyfile"
-  quiet env HOME="$WORK" XDG_DATA_HOME="$WORK" XDG_CONFIG_HOME="$WORK" "$APP_DIR/bin/caddy" validate --config "$APP_DIR/Caddyfile" --adapter caddyfile
+  quiet env HOME="$WORK/check" XDG_DATA_HOME="$WORK/check" XDG_CONFIG_HOME="$WORK/check" "$APP_DIR/bin/caddy" validate --config "$APP_DIR/Caddyfile" --adapter caddyfile
 }
 
 start_services() {
