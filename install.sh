@@ -272,7 +272,7 @@ detect_address() {
 
 get_source() {
   # When piped from curl the other files are missing, so fetch the repository.
-  SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+  SOURCE="$(realpath -m "$(dirname "${BASH_SOURCE[0]:-$0}")")"
   if [[ -f "$SOURCE/app/songwell.py" && -f "$SOURCE/versions.env" ]]; then return; fi
   SOURCE="$WORK/source"
   mkdir -p "$SOURCE"
