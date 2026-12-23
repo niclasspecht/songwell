@@ -1,0 +1,92 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: shellcheck -x -e SC1091 install.sh songwell uninstall.sh
+      - run: python3 tests/test_units.py
+      - name: Get the pinned components
+        run: |
+          . ./versions.env
+          mkdir -p ~/bin && cd ~/bin
+          github=https://github.com
+          curl -fsSL --retry 3 -o navidrome.tar.gz "$github/navidrome/navidrome/releases/download/v$NAVIDROME_VERSION/navidrome_${NAVIDROME_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o caddy.tar.gz "$github/caddyserver/caddy/releases/download/v$CADDY_VERSION/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o slskd.zip "$github/slskd/slskd/releases/download/$SLSKD_VERSION/slskd-$SLSKD_VERSION-linux-x64.zip"
+          printf '%s  %s\n' "$NAVIDROME_SHA256_amd64" navidrome.tar.gz "$CADDY_SHA256_amd64" caddy.tar.gz "$SLSKD_SHA256_amd64" slskd.zip | sha256sum -c
+          tar -xzf navidrome.tar.gz navidrome && tar -xzf caddy.tar.gz caddy && unzip -q slskd.zip -d slskd && chmod +x slskd/slskd
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: CADDY=~/bin/caddy python3 tests/test_config.py
+      - run: NAVIDROME=~/bin/navidrome SLSKD=~/bin/slskd/slskd python3 tests/e2e.py
+
+  # The real installer on every supported distribution.
+  install:
+    needs: test
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:12", setup: "apt-get update && apt-get install -y systemd systemd-sysv dbus" }
+          - { image: "debian:13", setup: "apt-get update && apt-get install -y systemd systemd-sysv dbus" }
+          - { image: "ubuntu:22.04", setup: "apt-get update && apt-get install -y systemd systemd-sysv dbus" }
+          - { image: "ubuntu:24.04", setup: "apt-get update && apt-get install -y systemd systemd-sysv dbus" }
+          - { image: "ubuntu:26.04", setup: "apt-get update && apt-get install -y systemd systemd-sysv dbus" }
+          - { image: "fedora:latest", setup: "dnf install -y systemd" }
+          - { image: "almalinux:9", setup: "dnf install -y systemd" }
+          - { image: "almalinux:10", setup: "dnf install -y systemd" }
+          - { image: "archlinux:latest", setup: "pacman -Syu --noconfirm" }
+          - { image: "opensuse/tumbleweed", setup: "zypper --non-interactive install systemd" }
+    name: install (${{ matrix.image }})
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start a container with systemd
+        run: |
+          printf 'FROM %s\nRUN %s\nCMD ["/sbin/init"]\n' '${{ matrix.image }}' '${{ matrix.setup }}' >Dockerfile
+          for try in 1 2 3; do docker build -t box - <Dockerfile && break; sleep 20; done
+          docker run -d --name box --privileged --cgroupns=host --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$PWD:/src" box
+          sleep 5
+      - name: Install
+        run: docker exec box /src/install.sh --access public --ip 127.0.0.1 --tls internal
+      - name: Check
+        run: docker exec box bash /src/tests/installed.sh
+      - name: Switch to the home network
+        run: |
+          docker exec box /src/install.sh --access lan --port 8088
+          docker exec box bash /src/tests/installed.sh
+      - name: Backup and restore
+        run: docker exec box bash -c 'songwell backup /root && songwell restore /root/songwell-*.tar.gz <<<yes && sleep 5 && bash /src/tests/installed.sh'
+      - name: Uninstall keeps the music
+        run: |
+          docker exec box bash -c 'touch /srv/songwell/music/keep.mp3 && songwell uninstall --purge --yes'
+          docker exec box bash -c 'test -f /srv/songwell/music/keep.mp3 && test ! -e /opt/songwell && test ! -e /etc/songwell && ! id songwell'
+      - name: Logs
+        if: failure()
+        run: |
+          docker exec box tail -n 60 /var/log/songwell-install.log || true
+          docker exec box journalctl --no-pager -n 200 || true
+
+  # Exactly like in the README, on a virtual machine: piped from GitHub, without a certificate from outside.
+  one-line:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - working-directory: /tmp
+        env:
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/$REPO/$SHA/install.sh" |
+            sudo SONGWELL_REPO="$REPO" SONGWELL_REF="$SHA" bash -s -- --access public
+      - run: sudo bash tests/installed.sh
+      - if: failure()
+        run: sudo tail -n 60 /var/log/songwell-install.log; sudo journalctl --no-pager -n 200

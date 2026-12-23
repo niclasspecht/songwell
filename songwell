@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Manages a Songwell server.
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: songwell COMMAND
+
+  info                address, login and folders
+  status              state of all services and free disk space
+  logs [SERVICE]      follow the log (navidrome, slskd, caddy, tunnel; default: all)
+  soulseek            change the Soulseek login and sharing
+  setup [OPTIONS]     change the installation, for example: songwell setup --access tailscale
+  update              install the newest version of everything
+  restart             restart all services
+  scan                look for new files in the music folder
+  backup [FOLDER]     save settings, accounts, playlists and play counts (not the music itself)
+  restore FILE        go back to a backup
+  uninstall           remove Songwell; your music always stays
+USAGE
+}
+
+case "${1:-info}" in -h|--help|help) usage; exit 0 ;; esac
+if ((EUID != 0)); then exec sudo "$0" "$@"; fi
+
+CONF_DIR=/etc/songwell APP_DIR=/opt/songwell STATE_DIR=/var/lib/songwell
+[[ -f "$CONF_DIR/install.conf" ]] || { echo "Songwell is not installed." >&2; exit 1; }
+URL="" MUSIC_DIR="" ACCESS=""
+# shellcheck disable=SC1091
+. "$CONF_DIR/install.conf"
+SERVICES=(songwell-navidrome songwell-slskd songwell songwell-caddy)
+if [[ "$ACCESS" == cloudflare ]]; then SERVICES+=(songwell-tunnel); fi
+
+as_songwell() {
+  (set -a
+   # shellcheck disable=SC1091
+   . "$CONF_DIR/songwell.env"
+   cd / && exec runuser -u songwell -- "$@")
+}
+
+command="${1:-info}"
+(($# == 0)) || shift
+case "$command" in
+  info)
+    { read -r user; read -r password; } <"$CONF_DIR/credentials"
+    cat <<INFO
+
+  Music server:   $URL
+  Add music:      $URL/well/
+  User:           $user
+  Password:       $password   (as created by the installer)
+  Music folder:   $MUSIC_DIR
+
+  In your app, choose Subsonic or Navidrome as the server type and enter the address above.
+
+INFO
+    ;;
+  status)
+    for service in "${SERVICES[@]}"; do printf '%-22s %s\n' "$service" "$(systemctl is-active "$service" || true)"; done
+    echo
+    df -h "$MUSIC_DIR" ;;
+  logs)
+    units=()
+    if [[ -n "${1:-}" ]]; then units=(-u "songwell-$1"); else for service in "${SERVICES[@]}"; do units+=(-u "$service"); done; fi
+    exec journalctl "${units[@]}" -n 100 -f ;;
+  soulseek)
+    read -r -p "Soulseek user name (a new name creates an account): " user
+    [[ -n "$user" ]] || { echo "Nothing changed." >&2; exit 1; }
+    read -r -s -p "Password: " password
+    echo
+    read -r -p "Share your music library? Only share what you may distribute. (yes/no) [no]: " share
+    [[ "$share" == yes ]] || share=no
+    as_songwell python3 -B "$APP_DIR/app/songwell.py" soulseek --username "$user" --share "$share" <<<"$password"
+    systemctl restart songwell-slskd
+    echo "Saved. The state is shown at $URL/well/" ;;
+  setup) exec bash "$APP_DIR/setup/install.sh" "$@" ;;
+  update)
+    repo="${SONGWELL_REPO:-niclasspecht/songwell}" ref="${SONGWELL_REF:-refs/heads/main}"
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    curl -fsSL --retry 3 "https://github.com/$repo/archive/$ref.tar.gz" | tar -xz -C "$work" --strip-components=1
+    bash "$work/install.sh" --yes ;;
+  restart)
+    install -o songwell -g songwell -m 640 "$CONF_DIR/navidrome.toml" "$STATE_DIR/navidrome.toml"
+    systemctl restart "${SERVICES[@]}" ;;
+  scan) as_songwell python3 -B -c "import sys; sys.path.insert(0, '$APP_DIR/app'); import navidrome; navidrome.Library().scan(); print('Done.')" ;;
+  backup)
+    folder="${1:-$PWD}"
+    file="$folder/songwell-$(date +%Y%m%d-%H%M%S).tar.gz"
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    mkdir -p "$work/etc" "$work/state/navidrome"
+    cp -a "$CONF_DIR/." "$work/etc/"
+    for name in slskd.yml settings.json; do if [[ -f "$STATE_DIR/$name" ]]; then cp -a "$STATE_DIR/$name" "$work/state/"; fi; done
+    # Copying a database in use could catch it half written, so let SQLite do it.
+    python3 - "$STATE_DIR" "$work/state" <<'PYTHON'
+import sqlite3, sys
+for name in ("songwell.db", "navidrome/navidrome.db"):
+    source, target = sqlite3.connect(f"{sys.argv[1]}/{name}"), sqlite3.connect(f"{sys.argv[2]}/{name}")
+    source.backup(target)
+    source.close()
+    target.close()
+PYTHON
+    (umask 077; tar -czf "$file" -C "$work" etc state)
+    echo "Saved: $file (contains passwords, keep it private)" ;;
+  restore)
+    [[ -f "${1:-}" ]] || { echo "Usage: songwell restore FILE" >&2; exit 1; }
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    tar -xzf "$1" -C "$work" --no-same-owner
+    [[ -f "$work/state/navidrome/navidrome.db" && -f "$work/etc/songwell.env" ]] || { echo "This is not a Songwell backup." >&2; exit 1; }
+    read -r -p "This replaces the current accounts, playlists and settings. Continue? (yes/no) " answer
+    [[ "$answer" == yes ]] || { echo "Cancelled."; exit 1; }
+    systemctl stop "${SERVICES[@]}"
+    rm -f "$STATE_DIR"/songwell.db* "$STATE_DIR"/navidrome/navidrome.db*
+    # The way the server is reached belongs to this machine, so install.conf is not replaced.
+    cp "$work/etc/"{songwell.env,credentials,navidrome.toml} "$CONF_DIR/"
+    sed -i "s|^MUSIC_DIR=.*|MUSIC_DIR=$MUSIC_DIR|" "$CONF_DIR/songwell.env"
+    chmod 600 "$CONF_DIR"/{songwell.env,credentials}
+    cp -R "$work/state/." "$STATE_DIR/"
+    chown -R songwell:songwell "$STATE_DIR"
+    chmod 640 "$STATE_DIR/slskd.yml"
+    as_songwell python3 -B "$APP_DIR/app/songwell.py" soulseek
+    systemctl start "${SERVICES[@]}"
+    echo "Restored." ;;
+  uninstall) exec bash "$APP_DIR/setup/uninstall.sh" "$@" ;;
+  *) usage >&2; exit 1 ;;
+esac

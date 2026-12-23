@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Songwell</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<form id="login" hidden>
+  <img src="icon.svg" alt="" width="64" height="64">
+  <h1>Songwell</h1>
+  <p>Sign in with your Navidrome account.</p>
+  <label>User name <input name="username" autocomplete="username" autocapitalize="none" required></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="primary">Sign in</button>
+  <p class="error" id="login-error" role="alert"></p>
+</form>
+
+<div id="main" hidden>
+  <header>
+    <a href="#" class="brand"><img src="icon.svg" alt="" width="32" height="32"><h1>Songwell</h1></a>
+    <a class="button" href="/">Open player</a>
+    <button id="logout">Sign out</button>
+  </header>
+
+  <p id="notice" class="notice" role="alert" hidden></p>
+
+  <form id="search" role="search">
+    <input name="q" type="search" placeholder="Songs, albums, artists" aria-label="Search" autocomplete="off">
+    <button class="primary">Search</button>
+  </form>
+
+  <section id="results" aria-live="polite"></section>
+
+  <section id="downloads">
+    <h2>Downloads</h2>
+    <ul id="jobs" class="rows"></ul>
+    <p id="no-jobs" class="muted">Nothing yet. Search here, or play any search result in your music app.</p>
+  </section>
+
+  <details>
+    <summary>Connect an app</summary>
+    <dl>
+      <dt>Server</dt><dd><code id="address"></code></dd>
+      <dt>User</dt><dd><code id="user"></code></dd>
+      <dt>Password</dt><dd>your Navidrome password</dd>
+    </dl>
+    <p class="muted">Choose “Subsonic”, “OpenSubsonic” or “Navidrome” as the server type. To save mobile data, set a lower quality for cellular in the app; the server converts the music while it plays.</p>
+  </details>
+
+  <details id="soulseek-section" hidden>
+    <summary>Soulseek <span id="soulseek-state" class="state"></span></summary>
+    <form id="soulseek">
+      <p class="muted">Use your existing account, or choose a new name and password: Soulseek creates the account at the first login. Do not reuse a password, because Soulseek sends it without encryption.</p>
+      <label>User name <input name="username" autocomplete="off" autocapitalize="none" maxlength="30"></label>
+      <label>Password <input name="password" type="password" autocomplete="new-password" placeholder="unchanged"></label>
+      <label class="check"><input name="share" type="checkbox"> Share my music library with other Soulseek users</label>
+      <p class="muted">Soulseek lives from sharing, and some users refuse people who share nothing. Only share music that you may distribute.</p>
+      <div class="row"><button class="primary">Save</button><span role="status"></span></div>
+    </form>
+  </details>
+
+  <details id="settings-section" hidden>
+    <summary>Settings</summary>
+    <form id="settings">
+      <label class="check"><input name="online_search" type="checkbox"> Show music from the online catalog in apps</label>
+      <label>Preferred quality <select name="quality"><option value="lossless">Lossless (FLAC, about 30 MB per song)</option><option value="high">High (MP3 320, about 10 MB per song)</option></select></label>
+      <label>Who may add music <select name="who"><option value="all">All users</option><option value="admins">Administrators only</option></select></label>
+      <label>Stop downloads below <span><input name="min_free_gb" type="number" min="0.5" step="any" required> GB of free space</span></label>
+      <label class="check"><input name="lyrics" type="checkbox"> Fetch synced lyrics for new songs</label>
+      <div class="row"><button class="primary">Save</button><span role="status"></span></div>
+    </form>
+  </details>
+
+  <details id="activity-section" hidden>
+    <summary>Activity</summary>
+    <ol id="activity"></ol>
+  </details>
+
+  <footer class="muted">Only download music that you are allowed to download. <span id="version"></span></footer>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
