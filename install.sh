@@ -220,12 +220,15 @@ install_packages() {
         if ! has curl; then quiet dnf install -y curl; fi
         quiet dnf install -y ca-certificates tar python3 iproute util-linux
         if ! has ffmpeg; then
+          # The repository for the video codec OpenH264 is often slow, and music does not need it.
+          local without_video=(--disablerepo='*openh264*')
           # Red Hat and its relatives keep ffmpeg in EPEL, Fedora has it in its own repositories.
-          if ! dnf install -y ffmpeg-free >>"$LOG" 2>&1; then
+          if [[ ! -f /etc/fedora-release ]]; then
             quiet dnf install -y epel-release
             # EPEL needs the repository CodeReady Builder, which is switched off by default.
-            quiet dnf install -y --enablerepo=crb ffmpeg-free
+            without_video+=(--enablerepo=crb)
           fi
+          dnf install -y "${without_video[@]}" ffmpeg-free >>"$LOG" 2>&1 || quiet dnf install -y ffmpeg-free
         fi ;;
       pacman) quiet pacman -S --needed --noconfirm ca-certificates curl tar python ffmpeg iproute2 util-linux ;;
       zypper)
