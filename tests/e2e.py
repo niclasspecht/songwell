@@ -4,9 +4,9 @@
 Everything runs on this machine without root rights or accounts. A tiny Soulseek server and a tiny catalog stand in
 for the internet, and the music consists of generated noise.
 
-    NAVIDROME=/path/navidrome SLSKD=/path/slskd python3 tests/e2e.py [play|wishes|limits]
+    NAVIDROME=/path/navidrome SLSKD=/path/slskd python3 tests/e2e.py [play|wishes|limits|web]
 
-The three parts are independent of each other. Without a name all of them run at the same time.
+The parts are independent of each other. Without a name all of them run at the same time.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ import fake_soulseek
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(os.path.dirname(HERE), "app")
 NAVIDROME, SLSKD = os.environ["NAVIDROME"], os.environ["SLSKD"]
-PARTS = ("play", "wishes", "limits")
+PARTS = ("play", "wishes", "limits", "web")
 PART = sys.argv[1] if len(sys.argv) > 1 else ""
 BASE = tempfile.mkdtemp(prefix=f"songwell-{PART}-") if PART else ""
 FIRST_PORT = 24500 + 20 * (PARTS.index(PART) if PART else 0)
@@ -179,7 +179,9 @@ def setup():
            "SLSKD_CONFIG": BASE + "/state/slskd.yml", "SLSKD_API_KEY": KEY, "SLSKD_URL": f"http://127.0.0.1:{SLSK}",
            "SOULSEEK_PORT": str(SLSK_PEER), "NAVIDROME_URL": f"http://127.0.0.1:{ND}", "NAVIDROME_USER": "songwell",
            "NAVIDROME_PASSWORD": "service-password", "CATALOG_URL": f"http://127.0.0.1:{CATALOG}",
-           "LYRICS_URL": f"http://127.0.0.1:{CATALOG}", "PORT": str(SW)}
+           "LYRICS_URL": f"http://127.0.0.1:{CATALOG}", "PORT": str(SW),
+           "YTDLP": os.path.join(HERE, "fake_ytdlp.py") if PART in ("web", "limits") else "/nonexistent",
+           "FAKE_YTDLP_DIR": BASE, "KEEP_SECONDS": "10"}
     subprocess.run([sys.executable, APP + "/songwell.py", "soulseek"], check=True, env={**os.environ, **env})
     start("slskd", [SLSKD], SLSKD_APP_DIR=BASE + "/slskd", SLSKD_CONFIG=env["SLSKD_CONFIG"], **soulseek)
     start("navidrome", [NAVIDROME], ND_MUSICFOLDER=env["MUSIC_DIR"], ND_DATAFOLDER=BASE + "/nd", ND_ADDRESS="127.0.0.1",
@@ -278,7 +280,8 @@ def wishes(cookie):
 
 
 def limits(cookie):
-    step("a song that nobody shares fails with a clear message")
+    step("a song that nobody shares fails with a clear message, if only Soulseek is allowed")
+    well("settings", {"source": "soulseek"}, cookie)
     well("add", {"song": "704"}, cookie)
     job = wait("failure", lambda: next((j for j in well("status", cookie=cookie)[0]["jobs"] if j["id"] == "704" and j["state"] == "failed"), None), 120)
     assert "nobody shares" in job["error"], job
@@ -289,9 +292,56 @@ def limits(cookie):
     assert reply["status"] == "failed" and "administrators" in reply["error"]["message"], reply
 
 
+def finished(cookie, song):
+    job = wait("job " + song, lambda: next((j for j in well("status", cookie=cookie)[0]["jobs"] if j["id"] == song and j["state"] in ("done", "failed")), None), 120)
+    assert job["state"] == "done", job
+    return job
+
+
+def web(cookie):
+    step("a song that is not on Soulseek comes from YouTube")
+    well("add", {"song": "704"}, cookie)
+    assert finished(cookie, "704")["from"] == "YouTube"
+    song = rest("search3", ND, query="nobody has")["searchResult3"]["song"][0]
+    assert (song["title"], song["album"], song["suffix"], song["duration"]) == ("Nobody Has This", ALBUM["title"], "m4a", SECONDS), song
+
+    step("play at once from YouTube, and keep the lossless file from Soulseek")
+    well("settings", {"source": "instant"}, cookie)
+    started = time.monotonic()
+    data, headers = http_get(address("stream", id="sw-t-701"))
+    print(f"  whole song after {time.monotonic() - started:.1f}s")
+    assert headers["Content-Type"] == "audio/mp4" and abs(duration(data) - SECONDS) < 1, headers
+    assert finished(cookie, "701")["from"] == "sharer"
+    song = rest("search3", ND, query="first tone")["searchResult3"]["song"][0]
+    assert song["suffix"] == "flac", song
+
+    step("an app that reads in pieces gets the rest of the same file, everybody else gets the new one")
+    rest_of_it, headers = http_get(address("stream", id="sw-t-701"), headers={"Range": "bytes=5000-"})
+    assert headers["Content-Type"] == "audio/mp4" and rest_of_it == data[5000:]
+    for query, extra in (({}, {}), ({"c": "other"}, {"Range": "bytes=0-"})):
+        assert http_get(address("stream", id="sw-t-701", **query), headers=extra)[1]["Content-Type"] == "audio/flac"
+
+    step("if YouTube refuses, SoundCloud is used")
+    open(os.path.join(BASE, "refuse"), "w", encoding="utf-8").close()
+    well("settings", {"source": "youtube"}, cookie)
+    well("add", {"song": "702"}, cookie)
+    assert finished(cookie, "702")["from"] == "SoundCloud"
+    assert well("status", cookie=cookie)[0]["youtube"] == {"ready": True, "refused": True}
+
+    step("the switch for sharing works without entering the password again")
+    def shared():
+        return json.loads(http_get(f"http://127.0.0.1:{SLSK}/api/v0/application", headers={"X-API-Key": KEY})[0])["shares"]["files"]
+    assert shared() == 0
+    well("soulseek", {"username": "listener", "password": "", "share": True}, cookie)
+    wait("sharing", lambda: shared() == 3)
+    well("soulseek", {"username": "listener", "password": "", "share": False}, cookie)
+    wait("no sharing", lambda: shared() == 0)
+    assert well("status", cookie=cookie)[0]["soulseek"]["connected"]
+
+
 def main():
     network, cookie = setup()
-    {"play": play, "wishes": wishes, "limits": limits}[PART](cookie)
+    {"play": play, "wishes": wishes, "limits": limits, "web": web}[PART](cookie)
     step("nothing is left behind")
     wait("clean up", lambda: not os.listdir(os.path.join(BASE, "incoming", "downloads")))
     assert len(network.searches) < 8, network.searches

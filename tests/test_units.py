@@ -89,6 +89,32 @@ class Matching(unittest.TestCase):
         self.assertEqual(matching.queries(track("Don't Stop", "And", ""))[0], "and don t stop")
 
 
+class Recordings(unittest.TestCase):
+    """Pages of YouTube and SoundCloud."""
+
+    @staticmethod
+    def points(wanted, title, channel, duration):
+        return matching.score_recording(wanted, {"title": title, "channel": channel, "duration": duration})
+
+    def test_right_song(self):
+        song = track("One More Time", duration=320)
+        audio = self.points(song, "Daft Punk - One More Time (Official Audio)", "Daft Punk", 321)
+        video = self.points(song, "Daft Punk - One More Time (Official Video)", "Daft Punk", 322)
+        copy = self.points(song, "Daft Punk - One More Time (Lyrics)", "Somebody", 321)
+        self.assertTrue(audio > video > copy > 0)
+        self.assertIsNotNone(self.points(song, "One More Time", "Daft Punk - Topic", 320))
+        self.assertIsNotNone(self.points(track("Sonne", "Rammstein", "", 272), "Sonne", "RammsteinVEVO", 273))
+
+    def test_other_recordings(self):
+        song = track("One More Time", duration=320)
+        for title, channel, duration in (
+                ("Daft Punk - One More Time (Live)", "Daft Punk", 320), ("Daft Punk - One More Time slowed", "x", 320),
+                ("Daft Punk - One More Time", "Daft Punk", 330), ("Daft Punk - One More Time REACTION", "x", 320),
+                ("One More Time", "Somebody", 320), ("Daft Punk - Aerodynamic", "Daft Punk", 320),
+                ("Daft Punk - One More Time", "Daft Punk", None)):
+            self.assertIsNone(self.points(song, title, channel, duration), (title, channel, duration))
+
+
 class Files(unittest.TestCase):
     def test_paths(self):
         self.assertEqual(importer.target_path({**track("AC/DC: ..", "../x"), "album_artist": "..", "disc": 2}, "flac"),
@@ -106,13 +132,13 @@ class Formats(unittest.TestCase):
         raw = (b'<?xml version="1.0" encoding="UTF-8"?>\n<subsonic-response xmlns="http://subsonic.org/restapi" status="ok" version="1">'
                b'<searchResult3></searchResult3></subsonic-response>')
         answer = formats.Answer(raw, "xml")
-        answer.extend("searchResult3", "song", [formats.song(track('<"&>'), "high")])
+        answer.extend("searchResult3", "song", [formats.song(track('<"&>'), "mp3")])
         again = formats.Answer(answer.data(), "xml")
         self.assertEqual(again.items("searchResult3", "song")[0]["title"], '<"&>')
 
     def test_jsonp(self):
         answer = formats.Answer(b'cb({"subsonic-response":{"status":"ok","searchResult3":{}}})', "jsonp")
-        answer.extend("searchResult3", "song", [formats.song(track(), "high")])
+        answer.extend("searchResult3", "song", [formats.song(track(), "mp3")])
         self.assertTrue(answer.data().startswith(b"cb({") and answer.data().endswith(b"})"))
 
     def test_range(self):
@@ -128,7 +154,10 @@ class Configuration(unittest.TestCase):
         settings = Settings(path)
         settings.update({"quality": "high", "min_free_gb": 5})
         self.assertEqual(Settings(path)["quality"], "high")
-        for bad in ({"quality": "best"}, {"who": 1}, {"min_free_gb": True}, {"other": 1}):
+        self.assertEqual(Settings(path).expected, "mp3")
+        settings.update({"source": "instant"})
+        self.assertEqual(Settings(path).expected, "m4a")
+        for bad in ({"quality": "best"}, {"source": "tape"}, {"who": 1}, {"min_free_gb": True}, {"other": 1}):
             self.assertRaises(Rejected, settings.update, bad)
 
     def test_soulseek(self):

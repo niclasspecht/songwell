@@ -12,6 +12,7 @@ Usage: songwell COMMAND
   soulseek            change the Soulseek login and sharing
   setup [OPTIONS]     change the installation, for example: songwell setup --access tailscale
   update              install the newest version of everything
+  update-youtube      install the newest yt-dlp now (happens every night anyway)
   restart             restart all services
   scan                look for new files in the music folder
   backup [FOLDER]     save settings, accounts, playlists and play counts (not the music itself)
@@ -80,6 +81,7 @@ INFO
     trap 'rm -rf "$work"' EXIT
     curl -fsSL --retry 3 "https://github.com/$repo/archive/$ref.tar.gz" | tar -xz -C "$work" --strip-components=1
     bash "$work/install.sh" --yes ;;
+  update-youtube) python3 -I "$APP_DIR/app/update_ytdlp.py" ;;
   restart)
     install -o songwell -g songwell -m 640 "$CONF_DIR/navidrome.toml" "$STATE_DIR/navidrome.toml"
     systemctl restart "${SERVICES[@]}" ;;

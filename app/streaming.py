@@ -34,6 +34,8 @@ def wait_for_source(job) -> str:
                 return "done"
             if job.state == "failed":
                 raise GaveUp(job.error)
+            if job.source and job.hidden:  # complete, and a better file is on its way
+                return "partial"
             if job.source:
                 _, size, kind = job.source
                 # MP4 files often keep their index at the end, so they have to be complete.

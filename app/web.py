@@ -15,6 +15,7 @@ from http.cookies import SimpleCookie
 import catalog
 import navidrome
 import soulseek
+import youtube
 from common import MUSIC_DIR, VERSION, Rejected, Settings, Unavailable
 from downloads import LATER, SOON, Downloads
 
@@ -198,7 +199,8 @@ class Web:
         disk = shutil.disk_usage(MUSIC_DIR)
         result = {"version": VERSION, "user": session["name"], "admin": session["admin"], "jobs": jobs[::-1],
                   "free": disk.free, "may_add": session["admin"] or self.settings["who"] == "all",
-                  "soulseek": soulseek.status()}
+                  "soulseek": soulseek.status(), "youtube": {"ready": youtube.available(), "refused": youtube.refused()},
+                  "source": self.settings["source"]}
         if session["admin"]:
             result.update(settings=self.settings.values, activity=list(self.activity.items)[::-1])
         else:
@@ -215,6 +217,9 @@ class Web:
         name = str(data.get("username", "")).strip()
         password = str(data.get("password", "")) or (old["password"] if name == old["username"] else "")
         soulseek.write_config(name, password, bool(data.get("share")))
+        if bool(data.get("share")) != old["share"]:
+            log.info("Sharing was switched %s", "on" if data.get("share") else "off")
+            threading.Thread(target=soulseek.rescan, daemon=True).start()
         if (name, password) != (old["username"], old["password"]):
             log.info("The Soulseek login was changed")
             threading.Thread(target=soulseek.reconnect, daemon=True).start()

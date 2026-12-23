@@ -64,12 +64,14 @@ def status() -> dict:
     """{'configured': …, 'connected': …, 'username': …, 'state': …}"""
     login = read_login()
     result = {"configured": bool(login["username"]), "username": login["username"], "share": login["share"],
-              "connected": False, "state": "not set up"}
+              "connected": False, "state": "not set up", "files": 0}
     if result["configured"]:
         try:
             server = call("GET", "server", timeout=5)
             result["state"] = server.get("state") or "unknown"
             result["connected"] = bool(server.get("isLoggedIn", "LoggedIn" in result["state"]))
+            if login["share"]:
+                result["files"] = (call("GET", "application", timeout=5).get("shares") or {}).get("files") or 0
         except (Unavailable, Rejected) as exc:
             result["state"] = str(exc)
     return result
@@ -209,7 +211,8 @@ def write_config(username: str, password: str, share: bool):
         "headless": True,
         "flags": {"no_logo": True, "no_version_check": True, "no_connect": not username},
         "directories": {"incomplete": INCOMING_DIR + "/incomplete", "downloads": INCOMING_DIR + "/downloads"},
-        "shares": {"directories": [MUSIC_DIR] if share else [], "filters": [r"\.lrc$", r"\.jpg$"]},
+        "shares": {"directories": [MUSIC_DIR] if share else [], "filters": [r"\.lrc$", r"\.jpg$"],
+                   "cache": {"retention": 360}},  # minutes until new songs are shared as well
         "transfers": {"upload": {"slots": 4}, "download": {"slots": 20, "retry": {"attempts": 1}}},
         "retention": {"search": 60, "transfers": {"download": {"succeeded": 60, "errored": 60, "cancelled": 5, "failed": 60}},
                       "files": {"complete": 1440, "incomplete": 1440}, "logs": 7},
@@ -223,6 +226,17 @@ def write_config(username: str, password: str, share: bool):
         "soulseek": soulseek,
     }
     write_file(SLSKD_CONFIG, json.dumps(config, indent=1), 0o640)
+
+
+def rescan():
+    """Read the shared folders again after sharing was switched on or off. slskd does not do that by itself."""
+    for _ in range(5):
+        time.sleep(2)  # slskd watches its configuration file
+        try:
+            call("PUT", "shares")
+            return
+        except (Unavailable, Rejected):
+            pass
 
 
 def reconnect():

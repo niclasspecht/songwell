@@ -1,4 +1,4 @@
-"""Finds the file that really is the wanted song among many Soulseek search results."""
+"""Finds the file that really is the wanted song among many search results."""
 from __future__ import annotations
 
 import re
@@ -88,6 +88,39 @@ def score(track: dict, item: dict, response: dict, quality: str = "lossless"):
     points -= min(30, (response.get("queueLength") or 0) * 2)
     points += min(20, (response.get("uploadSpeed") or 0) / 250_000)
     return points
+
+
+# Uploads that contain the song, but are something else.
+NOT_THE_SONG = {"reaction", "reacts", "tutorial", "lesson", "loop", "hour", "hours", "teaser", "trailer", "boosted", "parody",
+                "backing", "drumless", "orchestral", "8bit", "lofi", "rehearsal", "session", "konzert", "concert", "unplugged"}
+
+
+def score_recording(track: dict, entry: dict):
+    """Points for a page of YouTube or SoundCloud, or None if it is not the wanted recording."""
+    name, channel = words(entry.get("title") or ""), entry.get("channel") or entry.get("uploader") or ""
+    title, short = words(plain_title(track["title"])), words(plain_title(track["short"]))
+    length, duration = entry.get("duration") or 0, track.get("duration") or 0
+    if not title or not length:
+        return None
+    if not title <= name and not (short and short <= name and (title - name).isdisjoint(OTHER_VERSIONS)):
+        return None
+    # The length is the best proof. Videos with an introduction and shortened versions differ in it.
+    difference = abs(length - duration)
+    if duration and difference > max(3, duration * 0.015):
+        return None
+    artists = [artist for artist in (words(artist) for artist in [track["artist"], *track.get("artists", [])]) if artist]
+    squeezed = {"".join(fold(artist).split()) for artist in [track["artist"], *track.get("artists", [])]}
+    official = words(channel) - {"topic", "official", "vevo", "music"} in artists or \
+        re.sub(r"(vevo|official|music|topic)$", "", "".join(fold(channel).split())) in squeezed
+    if not official and not any(artist <= name | words(channel) for artist in artists):
+        return None
+    wanted = words(track["title"]) | words(track.get("album", "")) | set().union(*artists)
+    if (name - wanted) & (OTHER_VERSIONS | NOT_THE_SONG):
+        return None
+    points = 40.0 - 6 * difference + (30 if official else 0)
+    points += 8 if "audio" in name or channel.endswith(" - Topic") else 0
+    points -= 6 if "video" in name else 0
+    return points - min(10, len(name - wanted - {"official", "audio", "video", "lyrics", "lyric", "hd", "hq"}))
 
 
 def rank(track: dict, responses: list, quality: str = "lossless") -> list:

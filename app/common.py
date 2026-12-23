@@ -25,14 +25,24 @@ MUSIC_DIR = os.environ.get("MUSIC_DIR", "/srv/songwell/music")
 INCOMING_DIR = os.environ.get("INCOMING_DIR", "/srv/songwell/incoming")
 STATE_DIR = os.environ.get("STATE_DIR", "/var/lib/songwell")
 PORT = int(os.environ.get("PORT", "4534"))
+YTDLP = os.environ.get("YTDLP", "/opt/songwell/yt-dlp/yt-dlp")
+QJS = os.environ.get("QJS", "/opt/songwell/bin/qjs")
 SOULSEEK_PORT = int(os.environ.get("SOULSEEK_PORT", "50300"))
 
 DEFAULTS = {
     "online_search": True,   # add the online catalog to searches in client apps
+    "source": "fallback",    # where new songs come from, see SOURCES
     "quality": "lossless",   # lossless: FLAC first, high: MP3 320 first
     "who": "all",            # who may start downloads: all users or admins
     "lyrics": True,          # fetch synced lyrics for new songs
     "min_free_gb": 2.0,      # stop downloading below this
+}
+
+SOURCES = {
+    "soulseek": "Soulseek only",
+    "fallback": "Soulseek, and YouTube for songs that are not there",
+    "instant": "play from YouTube at once, but keep the better file from Soulseek",
+    "youtube": "YouTube, and Soulseek for songs that are not there",
 }
 
 
@@ -60,11 +70,20 @@ class Settings:
     def __getitem__(self, key: str):
         return self.values[key]
 
+    @property
+    def expected(self) -> str:
+        """The format that new songs will probably have."""
+        if self["source"] in ("instant", "youtube"):
+            return "m4a"
+        return "flac" if self["quality"] == "lossless" else "mp3"
+
     def update(self, changes: dict):
         checked = {}
         for key, value in changes.items():
             if key in ("online_search", "lyrics"):
                 valid = isinstance(value, bool)
+            elif key == "source":
+                valid = value in SOURCES
             elif key == "quality":
                 valid = value in ("lossless", "high")
             elif key == "who":

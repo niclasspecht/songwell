@@ -67,7 +67,9 @@
     <summary>Settings</summary>
     <form id="settings">
       <label class="check"><input name="online_search" type="checkbox"> Show music from the online catalog in apps</label>
-      <label>Preferred quality <select name="quality"><option value="lossless">Lossless (FLAC, about 30 MB per song)</option><option value="high">High (MP3 320, about 10 MB per song)</option></select></label>
+      <label>Where new songs come from <select name="source"><option value="soulseek">Only Soulseek</option><option value="fallback">Soulseek first, then YouTube</option><option value="instant">Play YouTube, keep Soulseek</option><option value="youtube">YouTube first, then Soulseek</option></select></label>
+      <p class="muted" id="source-hint"></p>
+      <label>Preferred quality on Soulseek <select name="quality"><option value="lossless">Lossless (FLAC, about 30 MB per song)</option><option value="high">High (MP3 320, about 10 MB per song)</option></select></label>
       <label>Who may add music <select name="who"><option value="all">All users</option><option value="admins">Administrators only</option></select></label>
       <label>Stop downloads below <span><input name="min_free_gb" type="number" min="0.5" step="any" required> GB of free space</span></label>
       <label class="check"><input name="lyrics" type="checkbox"> Fetch synced lyrics for new songs</label>

@@ -20,6 +20,7 @@ import streaming
 from common import NAVIDROME_URL, Cache, Rejected, Settings, Unavailable, fold
 from downloads import NOW, SOON, LATER, Downloads
 from formats import ALBUM, ARTIST, PREFIX, SONG
+from matching import FORMATS
 from navidrome import subsonic
 
 log = logging.getLogger("songwell")
@@ -80,6 +81,8 @@ class Subsonic:
 
     def handle(self, request: Request):
         try:
+            if request.foreign and request.endpoint == "stream" and self._continue(request):
+                return
             if request.foreign:
                 self._translate(request)
             if request.foreign:
@@ -264,7 +267,7 @@ class Subsonic:
             if key in songs or (row and row["song"] and row["song"] in ids):
                 continue
             songs.add(key)
-            extra.append(formats.song(item, self.settings["quality"]))
+            extra.append(formats.song(item, self.settings.expected))
         answer.extend(section, "song", extra)
 
     def _extend_search2(self, request: Request, answer):
@@ -282,7 +285,7 @@ class Subsonic:
         missing = [item for item in catalog.album_tracks(row["album_id"])
                    if fold(item["title"]) not in titles and (item["disc"], item["track"]) not in numbers]
         if missing:
-            answer.extend("album", "song", [formats.song(item, self.settings["quality"]) for item in missing])
+            answer.extend("album", "song", [formats.song(item, self.settings.expected) for item in missing])
             answer.sort_songs("album")
             songs = answer.items("album", "song")
             answer.set("album", songCount=len(songs), duration=sum(int(item.get("duration") or 0) for item in songs))
@@ -305,7 +308,7 @@ class Subsonic:
     # --- Requests about catalog entries ---
 
     def _song(self, track: dict) -> dict:
-        return formats.song(track, self.settings["quality"])
+        return formats.song(track, self.settings.expected)
 
     def _album_songs(self, album_id: str) -> list:
         """The songs of a catalog album; those that are in the library already get their real id."""
@@ -393,16 +396,37 @@ class Subsonic:
 
     # --- Playing ---
 
+    @staticmethod
+    def _listener(request: Request) -> tuple:
+        return request.get("u"), request.get("c"), request.get("apiKey")
+
+    def _continue(self, request: Request) -> bool:
+        """Some apps read a song in pieces. The file in the library differs from the one that was played during the
+        download, so an app that has started with the first one gets the rest of it as well."""
+        value = request.get("id")
+        job = self.downloads.jobs.get(value[len(SONG):]) if value.startswith(SONG) else None
+        if not job or job.state != "done" or not request.handler.headers.get("Range") or self._listener(request) not in job.listeners:
+            return False
+        self._user(request)
+        try:
+            streaming.send_original(request.handler, job)
+        except (FileNotFoundError, TypeError):
+            return False
+        except streaming.GaveUp:
+            request.handler.close_connection = True
+        return True
+
     def _play(self, request: Request, track_id: str, form: str, max_rate: int, offset: int = 0):
         handler = request.handler
         if handler.command == "HEAD":  # only a question, so nothing is downloaded
-            handler.send_data(200, b"", "audio/flac" if self.settings["quality"] == "lossless" else "audio/mpeg")
+            handler.send_data(200, b"", FORMATS[self.settings.expected])
             return
         job = self._want(request, track_id, NOW)
         try:
             if streaming.wait_for_source(job) == "partial":
                 try:
                     if streaming.wants_original(job, form, max_rate, offset):
+                        job.listeners.add(self._listener(request))
                         streaming.send_original(handler, job)
                     else:
                         streaming.send_converted(handler, job, form, max_rate, offset)
@@ -446,10 +470,13 @@ class Subsonic:
         limit = int(client.get("maxAudioBitrate") or 0) // 1000
         playable = {item.lower() for profile in client.get("directPlayProfiles") or []
                     for item in (profile.get("containers") or ["*"])}
-        lossless = self.settings["quality"] == "lossless"
-        source = {"protocol": "http", "container": "flac" if lossless else "mp3", "codec": "flac" if lossless else "mp3",
-                  "audioBitrate": 900_000 if lossless else 320_000, "audioChannels": 2, "audioSamplerate": 44100}
-        direct = ("*" in playable or {"flac", "mp3"} <= playable) and (not limit or limit >= source["audioBitrate"] // 1000)
+        kind = self.settings.expected
+        bits = {"flac": 900_000, "mp3": 320_000}.get(kind, 130_000)
+        source = {"protocol": "http", "container": kind, "codec": "aac" if kind == "m4a" else kind,
+                  "audioBitrate": bits, "audioChannels": 2, "audioSamplerate": 44100}
+        # Any of these formats may turn up, so the app has to know all of them.
+        known = {"flac", "mp3"} <= playable and (self.settings["source"] == "soulseek" or bool(playable & {"m4a", "mp4", "aac"}))
+        direct = ("*" in playable or known) and (not limit or limit >= bits // 1000)
         rate = min(int(client.get("maxTranscodingAudioBitrate") or 0) // 1000 or 256, limit or 320, 320)
         offered = [(p.get("audioCodec") or p.get("container") or "").lower() for p in client.get("transcodingProfiles") or []]
         form = next((name for name in offered if name in ("opus", "mp3")), "")

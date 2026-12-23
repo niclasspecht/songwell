@@ -31,6 +31,8 @@ for service in songwell-tunnel songwell-caddy songwell songwell-slskd songwell-n
   systemctl disable --now "$service" 2>/dev/null || true
   rm -f "/etc/systemd/system/$service.service"
 done
+systemctl disable --now songwell-ytdlp.timer 2>/dev/null || true
+rm -f /etc/systemd/system/songwell-ytdlp.{service,timer}
 systemctl daemon-reload
 rm -rf /opt/songwell /usr/local/bin/songwell /srv/songwell/incoming /var/log/songwell-install.log
 if ((purge)); then

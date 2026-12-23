@@ -7,6 +7,8 @@ import urllib.request
 COMPONENTS = {
     "NAVIDROME": ("navidrome/navidrome", {arch: f"navidrome_{{v}}_linux_{arch}.tar.gz" for arch in ("amd64", "arm64", "armv7")}),
     "SLSKD": ("slskd/slskd", {"amd64": "slskd-{v}-linux-x64.zip", "arm64": "slskd-{v}-linux-arm64.zip", "armv7": "slskd-{v}-linux-arm.zip"}),
+    "YTDLP": ("yt-dlp/yt-dlp", {"amd64": "yt-dlp_linux.zip", "arm64": "yt-dlp_linux_aarch64.zip", "armv7": "yt-dlp_linux_armv7l.zip"}),
+    "QJS": ("quickjs-ng/quickjs", {"amd64": "qjs-linux-x86_64", "arm64": "qjs-linux-aarch64", "armv7": "qjs-linux-armv7"}),
     "CADDY": ("caddyserver/caddy", {arch: f"caddy_{{v}}_linux_{arch}.tar.gz" for arch in ("amd64", "arm64", "armv7")}),
     "CLOUDFLARED": ("cloudflare/cloudflared", {"amd64": "cloudflared-linux-amd64", "arm64": "cloudflared-linux-arm64",
                                                "armv7": "cloudflared-linux-armhf"}),

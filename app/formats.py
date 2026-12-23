@@ -5,6 +5,8 @@ import json
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
+from matching import FORMATS
+
 NAMESPACE = "http://subsonic.org/restapi"
 ET.register_namespace("", NAMESPACE)
 
@@ -21,16 +23,15 @@ def compact(values: dict) -> dict:
     return {key: value for key, value in values.items() if value not in ("", None, 0) or key in ("id", "isDir")}
 
 
-def song(track: dict, quality: str) -> dict:
-    lossless = quality == "lossless"
-    rate = 900 if lossless else 320
+def song(track: dict, kind: str) -> dict:
+    """A song that is not in the library yet; `kind` is the format it will probably have."""
+    rate = {"flac": 900, "mp3": 320}.get(kind, 130)
     album_id = ALBUM + track["album_id"] if track["album_id"] else ""
     entry = compact({
         "id": SONG + track["id"], "parent": album_id, "isDir": False, "title": track["title"], "album": track["album"],
         "artist": track["artist"], "track": track["track"], "discNumber": track["disc"], "year": year(track["date"]),
         "genre": track.get("genre"), "coverArt": album_id, "duration": track["duration"], "bitRate": rate,
-        "size": track["duration"] * rate * 125, "suffix": "flac" if lossless else "mp3",
-        "contentType": "audio/flac" if lossless else "audio/mpeg",
+        "size": track["duration"] * rate * 125, "suffix": kind, "contentType": FORMATS[kind],
         "albumId": album_id, "artistId": ARTIST + track["artist_id"], "type": "music", "mediaType": "song",
         "displayArtist": " • ".join(track["artists"]), "displayAlbumArtist": track.get("album_artist"),
         "explicitStatus": "explicit" if track["explicit"] else "",

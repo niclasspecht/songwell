@@ -15,7 +15,7 @@ One command installs a music server for your favourite music app. Search for any
 ![Navidrome](https://img.shields.io/badge/Navidrome-included-0084ff)
 ![Soulseek](https://img.shields.io/badge/Soulseek-included-2b2350)
 
-[Quick start](#quick-start) · [Features](#features) · [Access](#how-to-reach-your-server) · [Apps](#apps) · [Managing](#managing-the-server) · [FAQ](#faq)
+[Quick start](#quick-start) · [Features](#features) · [Sources](#where-new-songs-come-from) · [Access](#how-to-reach-your-server) · [Apps](#apps) · [Managing](#managing-the-server) · [FAQ](#faq)
 
 <img src="docs/search.png" alt="Searching for music in the Songwell web interface" width="760">
 
@@ -23,7 +23,7 @@ One command installs a music server for your favourite music app. Search for any
 
 ## Why
 
-[Navidrome](https://www.navidrome.org) is a wonderful music server, and there are great apps for it. But it only plays what you have already collected. Songwell closes that gap: it sits between your app and Navidrome and adds an online catalog to every search. Play a song that you do not have yet, and Songwell fetches it from [Soulseek](https://www.slsknet.org), starts playing while it is still downloading, and files it neatly in your library with tags, cover and synced lyrics.
+[Navidrome](https://www.navidrome.org) is a wonderful music server, and there are great apps for it. But it only plays what you have already collected. Songwell closes that gap: it sits between your app and Navidrome and adds an online catalog to every search. Play a song that you do not have yet, and Songwell fetches it from [Soulseek](https://www.slsknet.org) or YouTube, starts playing while it is still downloading, and files it neatly in your library with tags, cover and synced lyrics.
 
 It is made to stay: updates, backups and settings take one command or one click.
 
@@ -64,12 +64,28 @@ sudo ./install.sh
 - **Search everything in your app:** results from the catalog appear next to your own music, with covers, albums and whole discographies.
 - **Press play:** a new song starts while it is still downloading, and stays in your library.
 - **Works like a library:** star a song or an album, or add it to a playlist, and Songwell gets it first. Albums that you have only partly show their missing songs.
+- **Two ways to every song:** Soulseek for quality, YouTube for speed and for everything that nobody shares. [You choose](#where-new-songs-come-from) which one goes first.
 - **Lossless at home, small on the road:** FLAC is preferred; for apps that ask for less, the server converts to Opus or MP3 while playing.
 - **The right song:** files are compared by title, artist, album and length, and checked after the download. Live versions, remixes and broken rips are refused.
 - **Clean library:** `Artist/Album (Year)/01 Title.flac` with consistent tags, cover and synced lyrics. Your existing music folder works too.
 - **Reachable your way:** HTTPS with or without a domain, home network, Tailscale or Cloudflare Tunnel.
 - **Several users:** everyone gets their own Navidrome account, playlists and history. Adding music can be limited to administrators.
-- **Small and separate:** no Docker, no database server. All parts have fixed, tested versions with verified checksums and run without root rights.
+- **Small and separate:** no Docker, no database server. All parts are downloaded with verified checksums and run without root rights.
+
+## Where new songs come from
+
+Pick one in the web interface under **Settings**:
+
+| Choice | What happens when you play a new song |
+| --- | --- |
+| Only Soulseek | Best quality, often lossless. Rare songs may be missing |
+| **Soulseek first, then YouTube** (default) | Best quality first. If Soulseek has nothing after about 25 seconds, YouTube steps in |
+| Play YouTube, keep Soulseek | Music after about 4 seconds, while Soulseek looks for a better file in the background. That one stays in your library |
+| YouTube first, then Soulseek | Fastest and smallest (3 MB per song), in medium quality |
+
+YouTube needs no account, so music plays even before Soulseek is set up. Its sound is AAC with about 130 kbit/s and is saved unchanged; turning it into FLAC would only make it bigger. If YouTube has no matching recording or refuses your server, which happens mostly with rented servers, SoundCloud is tried as well.
+
+**Sharing** on Soulseek is a switch in the web interface under **Soulseek**. It is off at first. Next to it you see how many files are shared; new songs follow within six hours.
 
 ## How to reach your server
 
@@ -122,7 +138,7 @@ Open `/well/` on your server and sign in with your Navidrome account.
 | Search | Find songs, albums and artists; add single songs or whole albums |
 | Downloads | See progress, cancel, try again |
 | Soulseek | Change the login, turn sharing on or off |
-| Settings | Preferred quality, who may add music, free space reserve, lyrics, online search in apps |
+| Settings | Where new songs come from, preferred quality, who may add music, free space reserve, lyrics, online search in apps |
 | Activity | What happened, and why a download failed |
 
 Users, passwords and playback are managed in Navidrome itself, at `/`.
@@ -136,6 +152,7 @@ songwell logs        # follow the log
 songwell soulseek    # change the Soulseek login
 songwell setup       # run the installer again, with options to change something
 songwell update      # newest version of everything
+songwell update-youtube  # newest yt-dlp now; happens every night anyway
 songwell backup      # accounts, playlists, play counts and settings in one file
 songwell restore FILE
 songwell uninstall   # your music always stays
@@ -174,15 +191,17 @@ flowchart LR
     S --> N
     S -->|titles and covers| D[Online catalog]
     S -->|find and fetch| K[slskd / Soulseek]
+    S -->|second source| Y[yt-dlp / YouTube]
+    Y --> M
     K -->|checked and tagged| M[(Music folder)]
     M --> N
 ```
 
-The app asks Navidrome's API as usual. Songwell passes the question on and adds matches from the catalog to the answer. When such an entry is played, it searches Soulseek, picks the best file and streams it while it arrives. Afterwards the entry turns into the real song in your library. Everything that you already have goes straight to Navidrome, and if Songwell itself ever fails, your library keeps working.
+The app asks Navidrome's API as usual. Songwell passes the question on and adds matches from the catalog to the answer. When such an entry is played, it searches Soulseek or YouTube, picks the best file and streams it while it arrives. Afterwards the entry turns into the real song in your library. Everything that you already have goes straight to Navidrome, and if Songwell itself ever fails, your library keeps working.
 
 ## Privacy and security
 
-- The search words you type are sent to the catalog, the public API of Deezer, and to the Soulseek network. Titles of new songs are sent to [LRCLIB](https://lrclib.net) for lyrics. No accounts or listening habits are sent, and Navidrome's usage statistics are switched off. The online search can be turned off in the settings.
+- The search words you type are sent to the catalog, the public API of Deezer. Artist and title of new songs are sent to the Soulseek network, YouTube and SoundCloud, depending on your choice. They also go to [LRCLIB](https://lrclib.net) for lyrics. No accounts or listening habits are sent, and Navidrome's usage statistics are switched off. The online search can be turned off in the settings.
 - Soulseek connects computers directly, so other users can see the IP address of your server.
 - Sharing is **off** until you turn it on. Soulseek lives from sharing, so please share music that you may distribute.
 - Only the web server and the Soulseek port (50300) can be reached from outside. The Soulseek client has its own system user: it can read your music, but neither change it nor see any accounts.
@@ -202,7 +221,14 @@ Choose a name and a password that nobody uses yet. The account is created at the
 <details>
 <summary>A song is not found</summary>
 
-Soulseek consists of people who are online right now. Rare music may work later or with another version of the song. The reason is shown under Downloads and Activity in the web interface. Sharing music and opening port 50300 both help.
+Soulseek consists of people who are online right now, and on YouTube only recordings with the right title, artist and length are accepted. Rare music may work later or with another version of the song. The reason is shown under Downloads and Activity in the web interface. Sharing music and opening port 50300 both help.
+
+</details>
+
+<details>
+<summary>YouTube does not work</summary>
+
+YouTube often refuses the addresses of rented servers ("Sign in to confirm you're not a bot"). Songwell then uses SoundCloud and tries YouTube again after half an hour. At home this is rare. YouTube also changes its website often; `songwell update-youtube` gets the newest yt-dlp.
 
 </details>
 
@@ -242,12 +268,13 @@ Bug reports and pull requests are welcome. The service in `app/` uses only the P
 python3 tests/test_units.py                                       # choosing files, names, formats
 CADDY=/path/caddy python3 tests/test_config.py                    # what the installer writes
 NAVIDROME=/path/navidrome SLSKD=/path/slskd python3 tests/e2e.py  # everything together, no accounts needed
+YTDLP=/path/yt-dlp QJS=/path/qjs python3 tests/real_youtube.py    # three free songs from the real YouTube
 ```
 
 The end-to-end test starts a real Navidrome and two real slskd programs with a tiny Soulseek server of its own. Every push also runs the installer on ten Linux distributions. `scripts/update-versions.py` moves all components to their newest release.
 
 ## Legal
 
-Songwell is a tool for music that you are allowed to download and share, such as your own recordings, public domain and Creative Commons works. Downloading or sharing protected music without permission is illegal in most countries. You are responsible for how you use it.
+Songwell is a tool for music that you are allowed to download and share, such as your own recordings, public domain and Creative Commons works. Downloading or sharing protected music without permission is illegal in most countries. The terms of YouTube and SoundCloud do not allow downloads without their consent. You are responsible for how you use it.
 
-Released under the [MIT License](LICENSE). Built on [Navidrome](https://www.navidrome.org), [slskd](https://github.com/slskd/slskd), [Caddy](https://caddyserver.com) and [FFmpeg](https://ffmpeg.org), but not affiliated with these projects, Soulseek, Deezer or LRCLIB.
+Released under the [MIT License](LICENSE). Built on [Navidrome](https://www.navidrome.org), [slskd](https://github.com/slskd/slskd), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [QuickJS-NG](https://github.com/quickjs-ng/quickjs), [Caddy](https://caddyserver.com) and [FFmpeg](https://ffmpeg.org), but not affiliated with these projects, Soulseek, YouTube, SoundCloud, Deezer or LRCLIB. The idea of a second source came from [musikat](https://github.com/soggy8/musikat).

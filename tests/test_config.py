@@ -86,13 +86,15 @@ class Units(unittest.TestCase):
         result = installer(f"--access cloudflare --domain a.example.org --cloudflare-token {token}", "write_units")
         self.assertEqual(result.returncode, 0, result.stderr)
         names = sorted(os.listdir(f"{WORK}/units"))
-        self.assertEqual(names, [f"songwell{part}.service" for part in ("-caddy", "-navidrome", "-slskd", "-tunnel", "")])
+        self.assertEqual(names, [f"songwell{part}" for part in ("-caddy.service", "-navidrome.service", "-slskd.service", "-tunnel.service",
+                                                          "-ytdlp.service", "-ytdlp.timer", ".service")])
         for name in names:
             with open(f"{WORK}/units/{name}", encoding="utf-8") as handle:
                 text = handle.read()
             for line in text.splitlines():
                 self.assertRegex(line, r"^(\[\w+\]|[A-Z]\w+=.*|)$", name)
-            self.assertIn("NoNewPrivileges=yes", text)
+            if name.endswith(".service"):
+                self.assertIn("NoNewPrivileges=yes", text)
             self.assertNotIn(token, text, "secrets do not belong into units, everybody can read them")
         if shutil.which("systemd-analyze"):
             check = subprocess.run(["systemd-analyze", "verify", *(f"{WORK}/units/{name}" for name in names)],

@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const STATES = {
-  queued: 'Waiting', searching: 'Searching on Soulseek', waiting: 'Waiting for the other side', downloading: 'Downloading',
+  queued: 'Waiting', searching: 'Searching', waiting: 'Waiting for the other side', downloading: 'Downloading',
   importing: 'Adding to the library', done: 'In your library', failed: 'Failed',
 };
 let status = null;
@@ -58,7 +58,9 @@ async function refresh() {
     if (first) fillForms();
     showStatus();
     if (first) await route();
-    notice(status.soulseek.configured ? '' : status.admin
+    const web = status.youtube.ready && status.source !== 'soulseek';
+    if (web) notice('');
+    else notice(status.soulseek.configured ? '' : status.admin
       ? 'One step is left: enter a Soulseek login below, so that new music can be downloaded.'
       : 'New music cannot be downloaded yet, because the administrator has not set up Soulseek.');
     if (first && status.admin && !status.soulseek.configured) $('soulseek-section').open = true;
@@ -74,23 +76,43 @@ function showStatus() {
   $('no-jobs').hidden = status.jobs.length > 0;
   $('version').textContent = `Songwell ${status.version} · ${(status.free / 1e9).toFixed(0)} GB free`;
   const { soulseek } = status;
-  $('soulseek-state').textContent = soulseek.connected ? 'connected' : soulseek.configured ? 'not connected' : 'not set up';
+  $('soulseek-state').textContent = soulseek.connected ? `connected${soulseek.share ? `, sharing ${soulseek.files} files` : ''}` : soulseek.configured ? 'not connected' : 'not set up';
   $('soulseek-state').classList.toggle('on', soulseek.connected);
+  showSourceHint();
   if (status.activity) {
     $('activity').replaceChildren(...status.activity.map((item) => el('li', { className: item.level === 'INFO' ? '' : 'error' },
       `${new Date(item.time * 1000).toLocaleTimeString()}  ${item.text}`)));
   }
 }
 
+const SOURCES = {
+  soulseek: 'Best quality, but rare songs may be missing.',
+  fallback: 'Best quality first. Songs that nobody shares come from YouTube.',
+  instant: 'New songs play after a few seconds. If Soulseek has a better file, that one stays in your library.',
+  youtube: 'Quickest and smallest, about 3 MB per song.',
+};
+
+function showSourceHint() {
+  if (!status.admin) return;
+  const source = $('settings').elements.source.value;
+  const { ready, refused } = status.youtube;
+  const web = !ready ? 'YouTube is not available on this server. Run “songwell setup” to add it.'
+    : refused ? 'YouTube refuses this server at the moment, so SoundCloud is used instead.'
+      : 'YouTube has medium quality (AAC, about 130 kbit/s), and its terms do not allow downloads.';
+  $('source-hint').textContent = source === 'soulseek' ? SOURCES[source] : `${SOURCES[source]} ${web}`;
+}
+
 function jobRow(job) {
   const running = !['done', 'failed'].includes(job.state);
   let info = STATES[job.state];
-  if (job.state === 'downloading') info += ` · ${megabytes(job.bytes)} of ${megabytes(job.size)} MB from ${job.from}`;
+  if (job.state === 'searching' && job.from) info += ` on ${job.from}`;
+  if (job.state === 'downloading' && !job.size) info += ` from ${job.from}`;
+  else if (job.state === 'downloading') info += ` · ${megabytes(job.bytes)} of ${megabytes(job.size)} MB from ${job.from}`;
   if (job.state === 'failed') info = job.error;
   const row = el('li', {},
     el('span', { className: 'title' }, job.title),
     el('span', { className: `info ${job.state}` }, `${job.artist} · ${info}`),
-    job.state === 'downloading' ? el('progress', { max: job.size, value: job.bytes, ariaLabel: `Progress of ${job.title}` }) : null);
+    job.state === 'downloading' && job.size ? el('progress', { max: job.size, value: job.bytes, ariaLabel: `Progress of ${job.title}` }) : null);
   if (running) row.append(actionButton('Cancel', () => api('cancel', { song: job.id })));
   else if (job.state === 'failed') row.append(actionButton('Try again', () => api('add', { song: job.id })));
   return row;
@@ -243,12 +265,13 @@ function saveForm(id, collect) {
 }
 
 saveForm('settings', (fields) => ({
-  online_search: fields.online_search.checked, lyrics: fields.lyrics.checked, quality: fields.quality.value,
+  source: fields.source.value, online_search: fields.online_search.checked, lyrics: fields.lyrics.checked, quality: fields.quality.value,
   who: fields.who.value, min_free_gb: Number(fields.min_free_gb.value),
 }));
 saveForm('soulseek', (fields) => ({
   username: fields.username.value, password: fields.password.value, share: fields.share.checked,
 }));
 
+$('settings').elements.source.addEventListener('change', showSourceHint);
 window.addEventListener('hashchange', route);
 refresh();

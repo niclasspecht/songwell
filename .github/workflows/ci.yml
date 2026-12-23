@@ -30,6 +30,20 @@ jobs:
       - run: CADDY=~/bin/caddy python3 tests/test_config.py
       - run: NAVIDROME=~/bin/navidrome SLSKD=~/bin/slskd/slskd python3 tests/e2e.py
 
+  # Is YouTube still answering like Songwell expects it? It often refuses GitHub's machines, so this may fail.
+  youtube:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          . ./versions.env
+          curl -fsSL -o qjs "https://github.com/quickjs-ng/quickjs/releases/download/v$QJS_VERSION/qjs-linux-x86_64"
+          echo "$QJS_SHA256_amd64  qjs" | sha256sum -c && chmod +x qjs
+          mkdir -p /tmp/sw/app && cp app/*.py /tmp/sw/app/ && python3 -I /tmp/sw/app/update_ytdlp.py
+          QJS="$PWD/qjs" YTDLP=/tmp/sw/yt-dlp/yt-dlp python3 tests/real_youtube.py
+
   # The real installer on every supported distribution.
   install:
     runs-on: ubuntu-24.04
@@ -59,7 +73,7 @@ jobs:
       - name: Install
         run: docker exec box /src/install.sh --access public --ip 127.0.0.1 --tls internal
       - name: Check
-        run: docker exec box bash /src/tests/installed.sh
+        run: docker exec box bash -c 'bash /src/tests/installed.sh && songwell update-youtube && systemctl start songwell-ytdlp.service'
       - name: Switch to the home network
         run: |
           docker exec box /src/install.sh --access lan --port 8088

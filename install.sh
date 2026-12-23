@@ -156,8 +156,9 @@ MENU
   ask MUSIC_DIR "Folder for music (may already contain some)" "$MUSIC_DIR"
   MUSIC_DIR="${MUSIC_DIR%/}"
   echo
-  echo "New music comes from Soulseek. Enter your account, or a new name and password: the account is created at the"
-  echo "first login. Do not reuse a password. Leave the name empty to do this later in the web interface."
+  echo "New music comes from Soulseek in the best quality. Enter your account, or a new name and password: the account is"
+  echo "created at the first login. Do not reuse a password. Leave the name empty to do this later in the web interface;"
+  echo "until then songs come from YouTube."
   ask SOULSEEK_USER "Soulseek user name" ""
   if [[ -n "$SOULSEEK_USER" ]]; then
     ask_password
@@ -298,12 +299,12 @@ installed() { echo "$2" >"$APP_DIR/versions/$1"; }
 install_components() {
   # shellcheck source=versions.env disable=SC1091
   . "$SOURCE/versions.env"
-  local github=https://github.com sum slskd_arch cloudflared_arch
+  local github=https://github.com sum slskd_arch cloudflared_arch qjs_arch ytdlp_arch
   install -d -m 755 "$APP_DIR" "$APP_DIR"/{bin,versions}
   case "$ARCH" in
-    amd64) slskd_arch=x64 cloudflared_arch=amd64 ;;
-    arm64) slskd_arch=arm64 cloudflared_arch=arm64 ;;
-    armv7) slskd_arch=arm cloudflared_arch=armhf ;;
+    amd64) slskd_arch=x64 cloudflared_arch=amd64 qjs_arch=x86_64 ytdlp_arch='' ;;
+    arm64) slskd_arch=arm64 cloudflared_arch=arm64 qjs_arch=aarch64 ytdlp_arch=_aarch64 ;;
+    armv7) slskd_arch=arm cloudflared_arch=armhf qjs_arch=armv7 ytdlp_arch=_armv7l ;;
   esac
   sum="NAVIDROME_SHA256_$ARCH"
   if download navidrome "$NAVIDROME_VERSION" "${!sum}" "$github/navidrome/navidrome/releases/download/v$NAVIDROME_VERSION/navidrome_${NAVIDROME_VERSION}_linux_$ARCH.tar.gz"; then
@@ -327,6 +328,19 @@ install_components() {
     chmod -R u=rwX,go=rX "$APP_DIR/slskd"
     chmod 755 "$APP_DIR/slskd/slskd"
     installed slskd "$SLSKD_VERSION"
+  fi
+  sum="QJS_SHA256_$ARCH"
+  if download qjs "$QJS_VERSION" "${!sum}" "$github/quickjs-ng/quickjs/releases/download/v$QJS_VERSION/qjs-linux-$qjs_arch"; then
+    install -m 755 "$WORK/qjs" "$APP_DIR/bin/qjs"
+    installed qjs "$QJS_VERSION"
+  fi
+  # yt-dlp updates itself every night, so it may be newer than the version here.
+  local current=""
+  if [[ -f "$APP_DIR/versions/yt-dlp" ]]; then current="$(<"$APP_DIR/versions/yt-dlp")"; fi
+  if [[ "$(printf '%s\n' "$current" "$YTDLP_VERSION" | sort -V | tail -n 1)" != "$current" ]]; then
+    sum="YTDLP_SHA256_$ARCH"
+    download yt-dlp "$YTDLP_VERSION" "${!sum}" "$github/yt-dlp/yt-dlp/releases/download/$YTDLP_VERSION/yt-dlp_linux$ytdlp_arch.zip"
+    python3 -I "$SOURCE/app/update_ytdlp.py" "$WORK/yt-dlp" "$YTDLP_VERSION" "$APP_DIR"
   fi
   if [[ "$ACCESS" == cloudflare ]]; then
     sum="CLOUDFLARED_SHA256_$ARCH"
@@ -523,6 +537,34 @@ ExecStart=$APP_DIR/bin/caddy run --config $APP_DIR/Caddyfile --adapter caddyfile
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 UNIT
+  # YouTube changes often, and an old yt-dlp stops working after some weeks.
+  cat >"$UNITS/songwell-ytdlp.service" <<UNIT
+[Unit]
+Description=Update yt-dlp (Songwell)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$(command -v python3) -I $APP_DIR/app/update_ytdlp.py
+ProtectSystem=strict
+ReadWritePaths=$APP_DIR
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UNIT
+  cat >"$UNITS/songwell-ytdlp.timer" <<'UNIT'
+[Unit]
+Description=Update yt-dlp every night (Songwell)
+
+[Timer]
+OnCalendar=*-*-* 04:30
+RandomizedDelaySec=2h
+Persistent=yes
+
+[Install]
+WantedBy=timers.target
+UNIT
   if [[ "$ACCESS" == cloudflare ]]; then
     write_unit songwell-tunnel <<UNIT
 [Unit]
@@ -625,6 +667,7 @@ start_services() {
    . "$CONF_DIR/songwell.env"
    ADMIN_USER="$user" ADMIN_PASSWORD="$password" python3 -B "$APP_DIR/app/provision.py") || die "setting up Navidrome failed"
   quiet systemctl restart songwell-slskd songwell songwell-caddy
+  quiet systemctl enable --now songwell-ytdlp.timer
   if [[ "$ACCESS" == cloudflare ]]; then
     quiet systemctl enable songwell-tunnel
     quiet systemctl restart songwell-tunnel
@@ -710,7 +753,7 @@ main() {
   install_packages
   detect_address
   get_source
-  say "Downloading Navidrome, slskd and Caddy"
+  say "Downloading Navidrome, slskd, yt-dlp and Caddy"
   install_components
   say "Setting everything up"
   install_app
