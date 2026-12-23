@@ -222,7 +222,8 @@ install_packages() {
           # Red Hat and its relatives keep ffmpeg in EPEL, Fedora has it in its own repositories.
           if ! dnf install -y ffmpeg-free >>"$LOG" 2>&1; then
             quiet dnf install -y epel-release
-            quiet dnf install -y ffmpeg-free
+            # EPEL needs the repository CodeReady Builder, which is switched off by default.
+            quiet dnf install -y --enablerepo=crb ffmpeg-free
           fi
         fi ;;
       pacman) quiet pacman -S --needed --noconfirm ca-certificates curl tar python ffmpeg iproute2 util-linux ;;
@@ -231,6 +232,8 @@ install_packages() {
         if ! has ffmpeg; then quiet zypper --non-interactive install ffmpeg; fi ;;
     esac
   fi
+  # slskd needs OpenSSL 3. Newer distributions have version 4 and keep the old one in a separate package.
+  if [[ "$MANAGER" == dnf ]] && [[ "$(ldconfig -p)" != *"libssl.so.3 "* ]]; then quiet dnf install -y openssl3-libs; fi
   if ! has ffmpeg || ! has ffprobe; then die "ffmpeg is missing, please install it with your package manager"; fi
   python3 -c 'import sys, sqlite3; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || die "Python 3.9 or newer is needed"
 }
@@ -664,7 +667,10 @@ setup_tailscale() {
 }
 
 check_result() {
-  local i target flags=()
+  local i target service flags=()
+  for service in songwell-navidrome songwell-slskd songwell songwell-caddy; do
+    systemctl is-active --quiet "$service" || warn "$service is not running, see: journalctl -u $service"
+  done
   case "$ACCESS" in
     public) target="$URL/ping"; flags=(--connect-to "::127.0.0.1:") ;;
     lan) target="http://127.0.0.1:$HTTP_PORT/ping" ;;

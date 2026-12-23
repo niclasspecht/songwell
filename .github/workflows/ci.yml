@@ -76,7 +76,7 @@ jobs:
           docker exec box tail -n 60 /var/log/songwell-install.log || true
           docker exec box journalctl --no-pager -n 200 || true
 
-  # Exactly like in the README, on a virtual machine: piped from GitHub, without a certificate from outside.
+  # Piped from GitHub like in the README, on a virtual machine. Port 443 is in use there, so it is a home server.
   one-line:
     runs-on: ubuntu-24.04
     steps:
@@ -87,7 +87,7 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           curl -fsSL "https://raw.githubusercontent.com/$REPO/$SHA/install.sh" |
-            sudo SONGWELL_REPO="$REPO" SONGWELL_REF="$SHA" bash -s -- --access public
+            sudo SONGWELL_REPO="$REPO" SONGWELL_REF="$SHA" bash -s -- --access lan --port 8088
       - run: sudo bash tests/installed.sh
       - if: failure()
         run: sudo tail -n 60 /var/log/songwell-install.log; sudo journalctl --no-pager -n 200
