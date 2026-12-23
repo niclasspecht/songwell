@@ -14,6 +14,7 @@ os.environ.setdefault("STATE_DIR", tempfile.mkdtemp())
 
 import importer  # noqa: E402
 import youtube  # noqa: E402
+from common import Unavailable  # noqa: E402
 
 SONGS = [("YouTube", "Carefree", 205), ("YouTube", "Sneaky Snitch", 136), ("SoundCloud", "Monkeys Spinning Monkeys", 125)]
 
@@ -33,12 +34,14 @@ def fetch(source, title, duration):
 
 def attempt(song):
     try:
-        return True, fetch(*song)
+        return True, "ok      " + fetch(*song)
+    except Unavailable as exc:  # nothing that Songwell could change; it uses SoundCloud then
+        return youtube.refused(), f"refused {song[0]}: {song[1]}: {exc}"
     except Exception as exc:  # pylint: disable=broad-except
-        return False, f"{song[0]}: {song[1]}: {exc!r}"
+        return False, f"FAILED  {song[0]}: {song[1]}: {exc!r}"
 
 
 with ThreadPoolExecutor(3) as pool:
     results = list(pool.map(attempt, SONGS))
-print("\n".join(("ok     " if good else "FAILED ") + text for good, text in results))
+print("\n".join(text for _, text in results))
 sys.exit(not all(good for good, _ in results))

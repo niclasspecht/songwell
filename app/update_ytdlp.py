@@ -2,16 +2,17 @@
 """Install yt-dlp from a checked archive, or without arguments the newest release. YouTube changes often, so an old
 version stops working after some weeks. Runs as root."""
 import hashlib
-import json
 import os
 import platform
+import re
 import shutil
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 
-RELEASE = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
+RELEASES = "https://github.com/yt-dlp/yt-dlp/releases"  # not the API, because that limits requests per address
 FILES = {"x86_64": "yt-dlp_linux", "aarch64": "yt-dlp_linux_aarch64", "armv7l": "yt-dlp_linux_armv7l", "armv8l": "yt-dlp_linux_armv7l"}
 
 
@@ -37,10 +38,15 @@ def install(archive: str, version: str, app: str):
         handle.write(version + "\n")
 
 
+def fetch(address: str):
+    return urllib.request.urlopen(f"{RELEASES}/{address}", timeout=60)
+
+
 def newest(app: str):
-    with urllib.request.urlopen(RELEASE, timeout=30) as response:
-        release = json.load(response)
-    version = release["tag_name"]
+    with fetch("latest") as page:  # leads to …/releases/tag/VERSION
+        version = page.url.rsplit("/", 1)[-1]
+    if not re.fullmatch(r"\d{4}\.\d\d\.\d\d(\.\d+)?", version):
+        sys.exit(f"unexpected version of yt-dlp: {version[:40]}")
     try:
         with open(os.path.join(app, "versions", "yt-dlp"), encoding="utf-8") as handle:
             if handle.read().strip() == version:
@@ -49,13 +55,15 @@ def newest(app: str):
     except FileNotFoundError:
         pass
     name = FILES[platform.machine()] + ".zip"
-    asset = next(asset for asset in release["assets"] if asset["name"] == name)
-    with tempfile.NamedTemporaryFile() as archive, urllib.request.urlopen(asset["browser_download_url"], timeout=60) as response:
-        shutil.copyfileobj(response, archive)
+    with fetch(f"download/{version}/SHA2-256SUMS") as response:
+        sums = dict(reversed(line.split()) for line in response.read().decode().splitlines() if line.strip())
+    with fetch(f"download/{version}/{name}") as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != sums.get(name):
+        sys.exit("the checksum of yt-dlp is wrong, so it was not installed")
+    with tempfile.NamedTemporaryFile() as archive:
+        archive.write(data)
         archive.flush()
-        with open(archive.name, "rb") as handle:
-            if "sha256:" + hashlib.sha256(handle.read()).hexdigest() != asset["digest"]:
-                sys.exit("the checksum of yt-dlp is wrong, so it was not installed")
         install(archive.name, version, app)
     print(f"yt-dlp was updated to {version}")
 
@@ -64,4 +72,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 4:
         install(*sys.argv[1:])
     else:
-        newest(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        try:
+            newest(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        except (urllib.error.URLError, TimeoutError) as exc:
+            sys.exit(f"yt-dlp could not be updated: {exc}")

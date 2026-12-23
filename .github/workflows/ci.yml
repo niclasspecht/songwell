@@ -30,10 +30,9 @@ jobs:
       - run: CADDY=~/bin/caddy python3 tests/test_config.py
       - run: NAVIDROME=~/bin/navidrome SLSKD=~/bin/slskd/slskd python3 tests/e2e.py
 
-  # Is YouTube still answering like Songwell expects it? It often refuses GitHub's machines, so this may fail.
+  # Do YouTube and SoundCloud still answer like Songwell expects it? YouTube often refuses GitHub's machines.
   youtube:
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - run: |
